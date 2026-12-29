@@ -18,12 +18,11 @@ import {
 import { useIsClient } from "@/lib/hooks/useIsClient";
 import {
   clearWizardDraft,
-  getProjectsRepository,
   loadWizardDraft,
-  ProjectsStorageError,
   saveWizardDraft,
   type WizardDraft,
 } from "@/lib/storage/projectsStorage";
+import { useProjectsData } from "@/lib/storage/useProjectsData";
 import {
   createEmptyProjectContent,
   DESIGNER_STEPS,
@@ -89,6 +88,11 @@ function DesignerWizardInner({ initialDraft }: DesignerWizardInnerProps) {
   const [isSaving, setIsSaving] = useState(false);
   const [stepErrors, setStepErrors] = useState<Record<string, string[]>>({});
 
+  // Cloud-aware persistence. `useProjectsData` decides between Supabase and
+  // `localStorage`, so this component never imports the Supabase client.
+  const { save: saveProject, source } = useProjectsData();
+  const storageTarget: "cloud" | "local" = source === "cloud" ? "cloud" : "local";
+
   // Mirror the session to storage on every change so a reload is not lossy.
   // Writing to an external system from an effect is exactly what effects are for.
   useEffect(() => {
@@ -147,7 +151,12 @@ function DesignerWizardInner({ initialDraft }: DesignerWizardInnerProps) {
     goToStep(stepIndex - 1);
   }
 
-  function handleSave() {
+  /**
+   * Save through the shared data hook, which routes to the cloud when the user
+   * is signed in and to `localStorage` otherwise. This component therefore has
+   * no knowledge of Supabase at all.
+   */
+  async function handleSave() {
     const issues = validateProjectContent(content);
 
     if (issues.length > 0) {
@@ -160,17 +169,16 @@ function DesignerWizardInner({ initialDraft }: DesignerWizardInnerProps) {
     setSaveError(null);
 
     try {
-      const repository = getProjectsRepository();
-      const project = repository.save(content, { id: editingId ?? undefined });
+      const project = await saveProject(content, { id: editingId ?? undefined });
 
       setSavedProject(project);
       setEditingId(project.id);
       clearWizardDraft();
     } catch (cause) {
       setSaveError(
-        cause instanceof ProjectsStorageError
+        cause instanceof Error && cause.message.length > 0
           ? cause.message
-          : "The draft could not be saved. Check that this browser allows local storage.",
+          : "The project could not be saved. Check your connection and try again.",
       );
     } finally {
       setIsSaving(false);
@@ -247,6 +255,7 @@ function DesignerWizardInner({ initialDraft }: DesignerWizardInnerProps) {
             isSaving={isSaving}
             savedProject={savedProject}
             saveError={saveError}
+            storageTarget={storageTarget}
           />
         ) : null}
       </section>

@@ -1,6 +1,6 @@
 "use client";
 
-import { FilterX, Loader2, Plus, Search, Trash2 } from "lucide-react";
+import { AlertTriangle, Cloud, FilterX, HardDrive, Loader2, Plus, Search, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
@@ -9,9 +9,7 @@ import { Input, Select } from "@/components/ui/field";
 import { getInteriorStyle, INTERIOR_STYLES } from "@/data/interiorStyles";
 import { getRoomType, ROOM_TYPES } from "@/data/roomCatalog";
 import { calculateFloorArea } from "@/lib/architecture/validation";
-import { useIsClient } from "@/lib/hooks/useIsClient";
-import { getProjectsRepository } from "@/lib/storage/projectsStorage";
-import { useProjects } from "@/lib/storage/projectsStore";
+import { useProjectsData } from "@/lib/storage/useProjectsData";
 import { cn } from "@/lib/utils";
 import type { RoomTypeId, StyleId } from "@/types/architecture";
 
@@ -21,18 +19,20 @@ type StyleFilter = StyleId | "all";
 /**
  * My Projects dashboard.
  *
- * Reads through the external store (`useProjects`), which wraps the repository
- * abstraction. Deleting a draft dispatches a change event, the store re-reads,
- * and the list updates — no manual refetching.
+ * Reads through `useProjectsData`, which transparently switches between the
+ * cloud (Supabase) and local (localStorage) backends. This component never
+ * knows which one is active beyond the small source badge, so swapping the
+ * backend required no changes to the rendering logic.
  */
 export function ProjectsDashboard() {
-  const projects = useProjects();
-  const isClient = useIsClient();
+  const { projects, source, isLoading, error, remove } = useProjectsData();
 
   const [search, setSearch] = useState("");
   const [roomTypeFilter, setRoomTypeFilter] = useState<RoomTypeFilter>("all");
   const [styleFilter, setStyleFilter] = useState<StyleFilter>("all");
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -50,9 +50,20 @@ export function ProjectsDashboard() {
   const hasActiveFilters =
     search.trim().length > 0 || roomTypeFilter !== "all" || styleFilter !== "all";
 
-  function handleDelete(id: string) {
-    getProjectsRepository().remove(id);
-    setConfirmingId(null);
+  async function handleDelete(id: string) {
+    setDeletingId(id);
+    setDeleteError(null);
+
+    try {
+      await remove(id);
+      setConfirmingId(null);
+    } catch (cause) {
+      setDeleteError(
+        cause instanceof Error ? cause.message : "The project could not be deleted.",
+      );
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   function clearFilters() {
@@ -61,7 +72,7 @@ export function ProjectsDashboard() {
     setStyleFilter("all");
   }
 
-  if (!isClient) {
+  if (isLoading) {
     return (
       <div className="flex items-center justify-center gap-2 py-16">
         <Loader2 aria-hidden="true" className="text-muted-foreground size-4 animate-spin" />
@@ -72,14 +83,51 @@ export function ProjectsDashboard() {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* --- Summary ------------------------------------------------------- */}
-      <dl className="grid grid-cols-3 gap-3">
-        <Stat label="Saved drafts" value={draftCount} />
+      {/* --- Notices -------------------------------------------------------- */}
+      {error ? (
+        <p
+          role="alert"
+          className="border-danger/40 bg-danger/5 text-danger flex items-start gap-2 rounded-lg border p-3 text-sm"
+        >
+          <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          {error}
+        </p>
+      ) : null}
+
+      {deleteError ? (
+        <p
+          role="alert"
+          className="border-danger/40 bg-danger/5 text-danger flex items-start gap-2 rounded-lg border p-3 text-sm"
+        >
+          <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          {deleteError}
+        </p>
+      ) : null}
+
+      {/* --- Summary -------------------------------------------------------- */}
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label="Saved projects" value={draftCount} />
         <Stat label="Demo projects" value={demoCount} />
         <Stat label="Showing" value={filtered.length} />
+        <div className="border-border-subtle bg-surface rounded-lg border p-3">
+          <dt className="text-muted-foreground text-xs">Storage</dt>
+          <dd className="flex items-center gap-1.5 text-sm font-medium">
+            {source === "cloud" ? (
+              <>
+                <Cloud aria-hidden="true" className="size-3.5" />
+                Cloud
+              </>
+            ) : (
+              <>
+                <HardDrive aria-hidden="true" className="size-3.5" />
+                This browser
+              </>
+            )}
+          </dd>
+        </div>
       </dl>
 
-      {/* --- Toolbar ------------------------------------------------------- */}
+      {/* --- Toolbar -------------------------------------------------------- */}
       <div className="border-border-subtle bg-surface flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-end">
         <div className="flex flex-1 flex-col gap-1.5">
           <label htmlFor="project-search" className="text-xs font-medium">
@@ -148,11 +196,11 @@ export function ProjectsDashboard() {
         </Button>
       </div>
 
-      {/* --- List ---------------------------------------------------------- */}
+      {/* --- List ----------------------------------------------------------- */}
       {projects.length === 0 ? (
         <EmptyState
           title="No projects yet"
-          description="Design your first room and it will appear here. Everything is stored in this browser."
+          description="Design your first room and it will appear here."
           action={
             <ButtonLink href="/designer" size="sm">
               <Plus aria-hidden="true" className="size-4" />
@@ -178,6 +226,7 @@ export function ProjectsDashboard() {
             const style = getInteriorStyle(project.style.styleId);
             const area = calculateFloorArea(project.dimensions);
             const isDraft = project.kind === "draft";
+            const isDeleting = deletingId === project.id;
 
             return (
               <li key={project.id}>
@@ -248,14 +297,16 @@ export function ProjectsDashboard() {
                           <Button
                             variant="danger"
                             size="sm"
-                            onClick={() => handleDelete(project.id)}
+                            onClick={() => void handleDelete(project.id)}
+                            disabled={isDeleting}
                           >
-                            Delete
+                            {isDeleting ? "Deleting…" : "Delete"}
                           </Button>
                           <Button
                             variant="ghost"
                             size="sm"
                             onClick={() => setConfirmingId(null)}
+                            disabled={isDeleting}
                           >
                             Cancel
                           </Button>

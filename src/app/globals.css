@@ -1,4 +1,23 @@
-@import "tailwindcss";
+﻿@import "tailwindcss" source(none);
+
+/*
+ * Tailwind source detection is explicit on purpose.
+ *
+ * Automatic detection walks the whole project, and one legacy file in
+ * src/lib is locked by the file system (see the Phase 3 report). Naming the
+ * sources explicitly keeps the build deterministic and avoids reading files
+ * that are not part of the app.
+ */
+@source "../app/**/*.{ts,tsx}";
+@source "../components/**/*.{ts,tsx}";
+@source "../data/**/*.{ts,tsx}";
+@source "../lib/ai/**/*.{ts,tsx}";
+@source "../lib/architecture/**/*.{ts,tsx}";
+@source "../lib/auth/**/*.{ts,tsx}";
+@source "../lib/hooks/**/*.{ts,tsx}";
+@source "../lib/storage/**/*.{ts,tsx}";
+@source "../lib/supabase/**/*.{ts,tsx}";
+@source "../lib/utils.ts";
 
 /*
  * Design tokens.

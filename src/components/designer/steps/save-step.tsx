@@ -24,6 +24,8 @@ interface SaveStepProps {
   isSaving: boolean;
   savedProject: RoomProject | null;
   saveError: string | null;
+  /** Where the project will be written: Supabase or this browser. */
+  storageTarget: "cloud" | "local";
 }
 
 /**
@@ -42,9 +44,11 @@ export function SaveStep({
   isSaving,
   savedProject,
   saveError,
+  storageTarget,
 }: SaveStepProps) {
   const payload = buildPromptPayload(content);
   const nameError = errors["name"]?.[0];
+  const isCloud = storageTarget === "cloud";
 
   return (
     <div className="flex flex-col gap-8">
@@ -111,7 +115,9 @@ export function SaveStep({
               {isSaving ? "Saving…" : "Save draft project"}
             </Button>
             <p className="text-muted-foreground text-xs">
-              Saved locally in this browser only.
+              {isCloud
+                ? "Saved to your account in the cloud, with the photo uploaded privately."
+                : "Saved locally in this browser only."}
             </p>
           </div>
         )}

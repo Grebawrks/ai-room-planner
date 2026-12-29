@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Legacy Phase 1 file that is locked by the file system and cannot be
+    // removed. Nothing imports it; see the Phase 3 report for details.
+    "src/lib/room-plan.ts",
   ]),
 ]);
 

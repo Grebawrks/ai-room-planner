@@ -11,7 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button, ButtonLink } from "@/components/ui/button";
 import {
@@ -37,11 +37,10 @@ import {
   countFurnitureItems,
   runSpatialChecks,
 } from "@/lib/architecture/validation";
-import { getProjectsRepository } from "@/lib/storage/projectsStorage";
-import { useProjects } from "@/lib/storage/projectsStore";
-import { useIsClient } from "@/lib/hooks/useIsClient";
+import { getProjectPhotoPath, getSignedPhotoUrl } from "@/lib/storage/cloudProjects";
+import { useProjectsData } from "@/lib/storage/useProjectsData";
 import { cn } from "@/lib/utils";
-import type { SpatialNote } from "@/types/architecture";
+import type { RoomProject, SpatialNote } from "@/types/architecture";
 
 const SEVERITY_STYLES: Record<SpatialNote["severity"], string> = {
   error: "border-danger/40 bg-danger/5 text-danger",
@@ -58,26 +57,39 @@ const SEVERITY_ICONS = {
 /**
  * Full detail view for one project.
  *
- * Client-rendered because the project lives in `localStorage`. The project is
- * looked up through the repository abstraction, so Phase 3 can swap the backend
- * without touching this component.
+ * Works for both backends: local drafts carry their photo inline as a data URL,
+ * while cloud drafts keep only a storage path and need a short-lived signed URL.
+ * `useProjectPhotoUrl` hides that difference from the render tree.
  */
 export function ProjectDetail({ projectId }: { projectId: string }) {
   const router = useRouter();
-  const projects = useProjects();
-  const isClient = useIsClient();
+  const { projects, source, isLoading, remove } = useProjectsData();
+
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const project = projects.find((entry) => entry.id === projectId) ?? null;
+  const photoUrl = useProjectPhotoUrl(project, source === "cloud");
 
-  function handleDelete() {
+  async function handleDelete() {
     if (!project) return;
 
-    getProjectsRepository().remove(project.id);
-    router.push("/projects");
+    setIsDeleting(true);
+    setDeleteError(null);
+
+    try {
+      await remove(project.id);
+      router.push("/projects");
+    } catch (cause) {
+      setDeleteError(
+        cause instanceof Error ? cause.message : "The project could not be deleted.",
+      );
+      setIsDeleting(false);
+    }
   }
 
-  if (!isClient) {
+  if (isLoading) {
     return (
       <div className="flex items-center justify-center gap-2 py-24">
         <Loader2 aria-hidden="true" className="text-muted-foreground size-4 animate-spin" />
@@ -90,9 +102,9 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
     return (
       <div className="flex flex-col items-start gap-4 py-16">
         <h1 className="text-2xl font-semibold tracking-tight">Project not found</h1>
-        <p className="text-muted-foreground text-sm">
-          It may have been deleted, or it was saved in a different browser. Projects are
-          stored locally, so they do not follow you between devices yet.
+        <p className="text-muted-foreground max-w-prose text-sm">
+          It may have been deleted, or it belongs to a different account. Local drafts live
+          in one browser only; cloud projects follow your signed-in account.
         </p>
         <ButtonLink href="/projects" variant="secondary" size="sm">
           <ArrowLeft aria-hidden="true" className="size-4" />
@@ -128,7 +140,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-3xl font-semibold tracking-tight">{project.name}</h1>
             <span
               className={cn(
@@ -149,25 +161,34 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
 
         {isDraft ? (
           confirmingDelete ? (
-            <div className="flex items-center gap-2">
-              <Button variant="danger" size="sm" onClick={handleDelete}>
-                <Trash2 aria-hidden="true" className="size-4" />
-                Confirm delete
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setConfirmingDelete(false)}
-              >
-                Cancel
-              </Button>
+            <div className="flex flex-col items-end gap-2">
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => void handleDelete()}
+                  disabled={isDeleting}
+                >
+                  <Trash2 aria-hidden="true" className="size-4" />
+                  {isDeleting ? "Deleting…" : "Confirm delete"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmingDelete(false)}
+                  disabled={isDeleting}
+                >
+                  Cancel
+                </Button>
+              </div>
+              {deleteError ? (
+                <p role="alert" className="text-danger text-xs">
+                  {deleteError}
+                </p>
+              ) : null}
             </div>
           ) : (
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={() => setConfirmingDelete(true)}
-            >
+            <Button variant="danger" size="sm" onClick={() => setConfirmingDelete(true)}>
               <Trash2 aria-hidden="true" className="size-4" />
               Delete
             </Button>
@@ -178,19 +199,22 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       </header>
 
       {/* --- Reference photo ------------------------------------------------ */}
-      {project.photo ? (
+      {photoUrl ? (
         <Card>
           <CardHeader>
             <CardTitle>Reference photo</CardTitle>
             <CardDescription>
-              Stored at {project.photo.widthPx} × {project.photo.heightPx} px, original{" "}
-              {formatFileSize(project.photo.originalSizeBytes)}.
+              {source === "cloud"
+                ? "Loaded through a short-lived signed link, because the bucket is private."
+                : project.photo
+                  ? `Stored at ${project.photo.widthPx} × ${project.photo.heightPx} px, original ${formatFileSize(project.photo.originalSizeBytes)}.`
+                  : "Reference image for this project."}
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {/* eslint-disable-next-line @next/next/no-img-element -- data URL preview, not an optimised remote asset */}
+            {/* eslint-disable-next-line @next/next/no-img-element -- signed/data URL, not a remote optimised asset */}
             <img
-              src={project.photo.dataUrl}
+              src={photoUrl}
               alt={`Reference photo for ${project.name}`}
               className="border-border-subtle max-h-96 w-full rounded-lg border object-contain"
             />
@@ -366,6 +390,42 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
       </Card>
     </div>
   );
+}
+
+/**
+ * Resolve the image URL for a project.
+ *
+ * Local drafts already carry a data URL. Cloud drafts store only a path, so a
+ * signed URL is requested once per view; the effect is cancellable to avoid a
+ * state update after unmount.
+ */
+function useProjectPhotoUrl(
+  project: RoomProject | null,
+  isCloud: boolean,
+): string | null {
+  const [signedUrl, setSignedUrl] = useState<string | null>(null);
+
+  const inlineUrl = project?.photo?.dataUrl ?? null;
+  const projectId = project?.id ?? null;
+
+  useEffect(() => {
+    if (!isCloud || !projectId) return;
+
+    let cancelled = false;
+
+    void (async () => {
+      const path = await getProjectPhotoPath(projectId);
+      const url = await getSignedPhotoUrl(path);
+
+      if (!cancelled) setSignedUrl(url);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isCloud, projectId]);
+
+  return inlineUrl ?? signedUrl;
 }
 
 function Row({ label, value }: { label: string; value: string }) {
