@@ -1,14 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
+import { isAiGenerationError } from "@/lib/ai/aiError";
 import {
   GENERATION_TIMEOUT_MS,
-  isGeminiConfigured,
-  resolveBackendMode,
-  resolveModelName,
+  resolveActiveProvider,
+  type ActiveAiProvider,
 } from "@/lib/ai/config";
-import { generateRedesign, GeminiGenerationError } from "@/lib/ai/geminiImageProvider";
-import { buildPromptPayload } from "@/lib/ai/promptBuilder";
+import type { GeneratedImage, ImageEditContext } from "@/lib/ai/generatedImage";
+import {
+  generateRedesign,
+  GeminiGenerationError,
+} from "@/lib/ai/geminiImageProvider";
+import { generateRedesignWithHuggingFace } from "@/lib/ai/huggingfaceImageProvider";
+import { buildImageEditPrompt, buildPromptPayload } from "@/lib/ai/promptBuilder";
 import {
   checkRateLimit,
   clientIdentifier,
@@ -26,12 +31,16 @@ import { INTENSITY_IDS, REDESIGN_MODE_IDS } from "@/types/studio";
  *
  * Turns a room photo plus the Studio configuration into a redesigned image.
  *
+ * Phase 5C made the provider modular: the route asks `config.ts` which provider
+ * will serve the request and dispatches to it. Hugging Face is free and needs no
+ * card, Gemini stays available as the paid alternative, and the client never has
+ * to know which one ran.
+ *
  * Every failure returns a typed JSON body with a stable `code`, and in
  * development also a `detail` field carrying the raw provider message, so a
- * billing, quota or model error is diagnosable instead of guessed at.
- *
- * A missing API key is a normal state, not a crash: it returns 503
- * AI_NOT_CONFIGURED and the Studio explains how to enable it.
+ * billing, quota or model error is diagnosable instead of guessed at. A missing
+ * credential is a normal state, not a crash: it returns 503 AI_NOT_CONFIGURED
+ * and the Studio explains how to enable it.
  */
 
 /** 10 MB decoded ceiling, matching the client-side upload limit. */
@@ -77,14 +86,22 @@ function fail(
   return NextResponse.json(body, { status });
 }
 
-/** HTTP status for each failure code. */
+/**
+ * HTTP status for each failure code.
+ *
+ * `BILLING_DISABLED` deliberately maps to 402 and not 503: the credentials are
+ * valid, the account simply has no credits, and collapsing the two would send
+ * the user looking for a token problem that does not exist.
+ */
 const STATUS_BY_CODE: Record<AiErrorCode, number> = {
   AI_NOT_CONFIGURED: 503,
+  BILLING_DISABLED: 402,
   INVALID_PAYLOAD: 422,
   RATE_LIMITED: 429,
   TIMEOUT: 504,
   SAFETY_BLOCKED: 422,
   QUOTA_EXCEEDED: 429,
+  PROVIDER_BUSY: 503,
   UPSTREAM_ERROR: 502,
   NO_IMAGE_RETURNED: 502,
   // Never returned to a client; mapped to a fallback attempt instead.
@@ -141,6 +158,55 @@ function mergeProjectContent(data: GenerateRequestData): RoomProjectContent {
   };
 }
 
+/**
+ * Run the redesign on whichever provider is active.
+ *
+ * The two providers take different prompt shapes: Gemini reads a long structured
+ * description happily, while the Hugging Face editors expect a short,
+ * imperative edit instruction. `buildImageEditPrompt` produces the latter.
+ */
+async function runProvider(
+  active: ActiveAiProvider,
+  data: GenerateRequestData,
+  base64: string,
+  projectContent: RoomProjectContent,
+): Promise<GeneratedImage> {
+  const options = {
+    mode: data.mode,
+    intensity: data.intensity,
+    structureLock: data.structureLock,
+  } as const;
+
+  const payload = buildPromptPayload(projectContent, options);
+
+  const deadline = Date.now() + GENERATION_TIMEOUT_MS;
+
+  if (active.provider === "huggingface") {
+    const context: ImageEditContext = {
+      styleLabel: payload.style.label,
+      modeLabel: payload.studio?.modeLabel ?? "Redesign",
+      intensityLabel: payload.studio?.intensityLabel ?? "Balanced",
+      structureLock: data.structureLock,
+    };
+
+    return generateRedesignWithHuggingFace({
+      imageBase64: base64,
+      mimeType: data.mimeType,
+      prompt: buildImageEditPrompt(payload),
+      context,
+    });
+  }
+
+  return generateRedesign(
+    {
+      imageBase64: base64,
+      mimeType: data.mimeType,
+      prompt: payload.promptText,
+    },
+    deadline,
+  );
+}
+
 export async function POST(request: NextRequest): Promise<NextResponse<GenerateResponse>> {
   // 1. Rate limit first: it is the cheapest check and protects everything after.
   //    One user request counts once, even when the provider falls back to a
@@ -162,14 +228,21 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
     );
   }
 
-  // 2. Configuration: a missing key is an expected state in local mode.
-  if (!isGeminiConfigured()) {
+  // 2. Configuration: a missing credential is an expected state in local mode.
+  const active = resolveActiveProvider();
+
+  if (!active.configured) {
+    const hint =
+      active.provider === "huggingface"
+        ? "Add HF_TOKEN to .env.local and restart the server."
+        : "Add GEMINI_API_KEY to .env.local and restart the server.";
+
     return fail(
       "AI_NOT_CONFIGURED",
-      "AI generation is not configured. Add GEMINI_API_KEY to .env.local and restart the server.",
+      `AI generation is not configured. ${hint}`,
       503,
       {
-        detail: `mode=${resolveBackendMode()} model=${resolveModelName()}`,
+        detail: `provider=${active.provider} mode=${active.mode} model=${active.model}`,
       },
     );
   }
@@ -229,28 +302,14 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
     );
   }
 
-  // 6. Build the prompt and generate. One deadline covers the whole request,
-  //    so a model fallback receives whatever time the first attempt left.
-  const payload = buildPromptPayload(projectContent, {
-    mode: data.mode,
-    intensity: data.intensity,
-    structureLock: data.structureLock,
-  });
-
-  const deadline = Date.now() + GENERATION_TIMEOUT_MS;
-
+  // 6. Build the prompt on the active provider and generate. For Gemini one
+  //    deadline covers the whole request, so a model fallback receives whatever
+  //    time the first attempt left; the Hugging Face provider owns its own.
   try {
-    const image = await generateRedesign(
-      {
-        imageBase64: base64,
-        mimeType: data.mimeType,
-        prompt: payload.promptText,
-      },
-      deadline,
-    );
+    const image = await runProvider(active, data, base64, projectContent);
 
     if (image.usedFallback) {
-      console.info(`[ai] served with fallback model "${image.model}"`);
+      console.info(`[ai] ${active.provider} served with fallback model "${image.model}"`);
     }
 
     return NextResponse.json(
@@ -273,27 +332,44 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
       { status: 200 },
     );
   } catch (cause) {
-    if (cause instanceof GeminiGenerationError) {
+    // Both provider classes carry the same fields; the guard keeps the route
+    // independent of which SDK threw.
+    if (isAiGenerationError(cause) || cause instanceof GeminiGenerationError) {
+      const code = cause.code;
+
       // The exact provider message goes to the server log, always.
       console.error(
-        `[ai] generation failed code=${cause.code} detail=${cause.detail ?? "none"}`,
+        `[ai] generation failed provider=${active.provider} code=${code} detail=${cause.detail ?? "none"}`,
       );
 
-      if (cause.code === "MODEL_NOT_FOUND") {
+      if (code === "MODEL_NOT_FOUND") {
+        const hint =
+          active.provider === "huggingface"
+            ? "Check HF_IMAGE_MODEL, or leave it empty to use the default editor."
+            : "Check GEMINI_IMAGE_MODEL.";
+
         return fail(
           "UPSTREAM_ERROR",
-          "The configured image model is not available on this key's backend. Check GEMINI_IMAGE_MODEL.",
+          `The configured image model is not available on this backend. ${hint}`,
           502,
           { detail: cause.detail },
         );
       }
 
-      return fail(cause.code, cause.message, STATUS_BY_CODE[cause.code], {
+      // Only the Hugging Face error carries a provider retry hint; Gemini's
+      // class was written before that field existed, so it is read defensively.
+      const retryAfterSeconds =
+        "retryAfterSeconds" in cause && typeof cause.retryAfterSeconds === "number"
+          ? cause.retryAfterSeconds
+          : undefined;
+
+      return fail(code, cause.message, STATUS_BY_CODE[code], {
         detail: cause.detail,
+        ...(retryAfterSeconds !== undefined ? { retryAfterSeconds } : {}),
       });
     }
 
-    console.error("[ai] unexpected generation failure", cause);
+    console.error(`[ai] unexpected generation failure provider=${active.provider}`, cause);
 
     return fail(
       "UPSTREAM_ERROR",

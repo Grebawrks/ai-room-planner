@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   DEFAULT_IMAGE_MODEL,
@@ -26,11 +26,21 @@ import {
 const ENV_KEY = "GEMINI_API_KEY";
 const ENV_MODEL = "GEMINI_IMAGE_MODEL";
 const ENV_VERTEX = "GEMINI_USE_VERTEX";
+/**
+ * Phase 5C added a second provider. These tests describe the Gemini half only,
+ * so the provider selector is pinned to `gemini` and the Hugging Face token is
+ * cleared: otherwise a machine with HF_TOKEN exported would make `auto` choose
+ * Hugging Face and change every expectation here.
+ */
+const ENV_PROVIDER = "AI_PROVIDER";
+const ENV_HF_TOKEN = "HF_TOKEN";
 
 const original = {
   key: process.env[ENV_KEY],
   model: process.env[ENV_MODEL],
   vertex: process.env[ENV_VERTEX],
+  provider: process.env[ENV_PROVIDER],
+  hfToken: process.env[ENV_HF_TOKEN],
 };
 
 function setEnv(values: Record<string, string | undefined>): void {
@@ -40,11 +50,17 @@ function setEnv(values: Record<string, string | undefined>): void {
   }
 }
 
+beforeEach(() => {
+  setEnv({ [ENV_PROVIDER]: "gemini", [ENV_HF_TOKEN]: undefined });
+});
+
 afterEach(() => {
   setEnv({
     [ENV_KEY]: original.key,
     [ENV_MODEL]: original.model,
     [ENV_VERTEX]: original.vertex,
+    [ENV_PROVIDER]: original.provider,
+    [ENV_HF_TOKEN]: original.hfToken,
   });
 });
 

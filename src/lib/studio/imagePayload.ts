@@ -108,9 +108,13 @@ export function downloadDataUrl(dataUrl: string, filename: string): void {
 export function describeAiError(code: string, fallback: string): string {
   switch (code) {
     case "AI_NOT_CONFIGURED":
-      return "AI generation is not configured. Add GEMINI_API_KEY to .env.local and restart the dev server, then reload this page.";
+      return "AI generation is not configured. Add HF_TOKEN (free) or GEMINI_API_KEY to .env.local, restart the dev server, then reload this page.";
+    case "BILLING_DISABLED":
+      return "Your Hugging Face account has no free inference credits left for this model. Wait for the monthly reset, choose another HF_IMAGE_MODEL, or switch AI_PROVIDER to gemini.";
     case "QUOTA_EXCEEDED":
-      return "The Gemini quota for this key is used up. Wait a few minutes or check your plan in Google AI Studio.";
+      return "The AI quota for this key is used up. Wait a few minutes or check your plan with the provider.";
+    case "PROVIDER_BUSY":
+      return "The image model is busy or still loading. Wait a minute and try again.";
     case "SAFETY_BLOCKED":
       return "The model blocked this result. Try a different photo, a softer intensity, or another mode.";
     case "RATE_LIMITED":

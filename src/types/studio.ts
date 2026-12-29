@@ -53,11 +53,15 @@ export interface GenerateRequest {
 /** Machine-readable failure reasons returned by the API. */
 export const AI_ERROR_CODES = [
   "AI_NOT_CONFIGURED",
+  /** The account behind the token has no credits or billing enabled. */
+  "BILLING_DISABLED",
   "INVALID_PAYLOAD",
   "RATE_LIMITED",
   "TIMEOUT",
   "SAFETY_BLOCKED",
   "QUOTA_EXCEEDED",
+  /** The provider is overloaded or the model is still loading; retry later. */
+  "PROVIDER_BUSY",
   "UPSTREAM_ERROR",
   "NO_IMAGE_RETURNED",
   /** Internal only: triggers the model fallback, never returned to the client. */
@@ -88,12 +92,32 @@ export interface GenerateFailure {
 
 export type GenerateResponse = GenerateSuccess | GenerateFailure;
 
-/** Which Google backend the configured key belongs to. */
-export type AiBackendMode = "vertex-express" | "ai-studio";
+/** Which image provider is actually doing the work. */
+export type AiProviderId = "huggingface" | "gemini";
+
+/**
+ * Value accepted by `AI_PROVIDER`.
+ *
+ * `auto` prefers Hugging Face whenever `HF_TOKEN` is set, so a free token is
+ * enough to switch provider without touching the Gemini settings.
+ */
+export const AI_PROVIDER_IDS = ["auto", "huggingface", "gemini"] as const;
+
+export type AiProviderPreference = (typeof AI_PROVIDER_IDS)[number];
+
+/**
+ * Backend shown in the UI.
+ *
+ * Hugging Face is one backend; Gemini splits into Vertex AI Express Mode and
+ * AI Studio depending on the key type.
+ */
+export type AiBackendMode = "huggingface" | "vertex-express" | "ai-studio";
 
 /** Response of `GET /api/ai/status`. */
 export interface AiStatus {
   configured: boolean;
+  /** Provider that will serve the next request. */
+  provider: AiProviderId;
   model: string;
   mode: AiBackendMode;
 }

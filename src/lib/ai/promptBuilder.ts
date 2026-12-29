@@ -392,6 +392,94 @@ export function buildPromptText(content: RoomProjectContent): string {
   return buildPromptPayload(content).promptText;
 }
 
+/**
+ * Structure-lock sentence for *image-editing* models.
+ *
+ * The Gemini prompt can afford a long paragraph. Instruction-driven editors
+ * (FLUX.1 Kontext, Qwen-Image-Edit) weight the first and last clauses most, and
+ * a long prompt makes them drift: they start inventing a new room instead of
+ * editing the photographed one. This sentence is therefore shorter and more
+ * imperative than `STRUCTURE_LOCK_RULE`, and names every element explicitly
+ * because "keep the structure" alone is too vague for them.
+ */
+export const IMAGE_EDIT_STRUCTURE_LOCK =
+  "STRICT: keep this exact room. Do not change walls, windows, doors, ceiling, " +
+  "floor shape, camera angle or perspective. Only replace furniture, finishes " +
+  "and decor.";
+
+/** Hard ceiling for the image-edit prompt, in characters. */
+export const IMAGE_EDIT_PROMPT_MAX_CHARS = 900;
+
+/** Shorten a list to at most `max` entries without mutating the source. */
+function take<T>(items: readonly T[], max: number): T[] {
+  return items.slice(0, max);
+}
+
+/**
+ * Render the payload as a short, photorealistic edit instruction.
+ *
+ * Used for image-to-image providers. Differences from `renderPromptText` are
+ * deliberate:
+ *
+ *  - **Shorter.** Editors lose the original image when the prompt rambles.
+ *  - **Imperative.** "Redesign the interior…" beats "Interior photograph of…".
+ *  - **Structure first and last.** Both ends of the prompt carry the most
+ *    weight, so the lock is stated up front and repeated as a final constraint.
+ *  - **No measurements.** A model cannot measure a photo, and a wrong dimension
+ *    encourages it to enlarge the room.
+ */
+export function buildImageEditPrompt(payload: PromptPayload): string {
+  const parts: string[] = [];
+
+  const styleLabel = payload.style.label.toLowerCase();
+  const roomLabel = payload.room.typeLabel.toLowerCase();
+
+  const lock = payload.studio?.structureLockRule ? IMAGE_EDIT_STRUCTURE_LOCK : null;
+
+  parts.push(lock ?? `Edit this ${roomLabel} photo into a ${styleLabel} ${roomLabel}.`);
+
+  parts.push(
+    payload.studio
+      ? payload.studio.modeInstruction
+      : `Redesign the interior in a ${styleLabel} style, keeping the architecture intact.`,
+  );
+
+  parts.push(
+    `Palette: ${take(payload.style.palette, 4)
+      .map((entry) => `${entry.name.toLowerCase()} ${entry.hex}`)
+      .join(", ")}.`,
+  );
+
+  parts.push(`Materials: ${take(payload.style.materials, 4).join(", ")}.`);
+
+  if (payload.furniture.wanted.length > 0) {
+    parts.push(`Furniture: ${take(payload.furniture.wanted, 6).join(", ")}.`);
+  }
+
+  if (payload.furniture.existing.length > 0) {
+    parts.push(`Keep: ${take(payload.furniture.existing, 4).join(", ")}.`);
+  }
+
+  parts.push(`Lighting: ${payload.style.lighting}`);
+
+  if (payload.studio) {
+    parts.push(payload.studio.intensityInstruction);
+  }
+
+  if (payload.userNotes?.colors) {
+    parts.push(`Colours: ${payload.userNotes.colors}.`);
+  }
+
+  parts.push(
+    "Photorealistic interior photograph, natural shadows, true-to-life materials and scale, no text or watermark.",
+  );
+
+  // Repeated last on purpose: trailing tokens carry weight in diffusion prompts.
+  if (lock) parts.push(lock);
+
+  return parts.join(" ").slice(0, IMAGE_EDIT_PROMPT_MAX_CHARS).trim();
+}
+
 /** Number of furniture pieces the payload will mention. */
 export function promptFurnitureCount(content: RoomProjectContent): number {
   return (

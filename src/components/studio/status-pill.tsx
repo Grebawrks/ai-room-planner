@@ -4,20 +4,50 @@ import { CircleAlert, CircleCheck, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
-import type { AiStatus } from "@/types/studio";
+import type { AiBackendMode, AiStatus } from "@/types/studio";
 
-/** Human label for the backend mode reported by the API. */
-function modeLabel(mode: AiStatus["mode"]): string {
-  return mode === "vertex-express" ? "Vertex Express" : "AI Studio";
+/**
+ * Human label for the backend reported by the API.
+ *
+ * `huggingface` is a provider of its own; the two Gemini labels say which Google
+ * endpoint the configured key targets, which is the most useful hint when
+ * authentication fails.
+ */
+export function modeLabel(mode: AiBackendMode): string {
+  switch (mode) {
+    case "huggingface":
+      return "Hugging Face";
+    case "vertex-express":
+      return "Vertex Express";
+    default:
+      return "AI Studio";
+  }
+}
+
+/** Copy shown when nothing is configured, named after the missing variable. */
+function setupHint(mode: AiBackendMode): { variable: string; message: string } {
+  if (mode === "huggingface") {
+    return {
+      variable: "Add HF_TOKEN",
+      message:
+        "Add HF_TOKEN to .env.local for free Hugging Face rendering, or GEMINI_API_KEY to use Gemini.",
+    };
+  }
+
+  return {
+    variable: "Add GEMINI_API_KEY",
+    message:
+      "Add GEMINI_API_KEY to .env.local, or HF_TOKEN for the free Hugging Face provider.",
+  };
 }
 
 /**
  * AI availability pill.
  *
- * Reads `GET /api/ai/status` once on mount. A missing key is a normal state, so
- * it renders as a calm amber hint rather than an error. The backend mode tells
- * the user which Google endpoint their key targets, which is the single most
- * useful hint when authentication fails.
+ * Reads `GET /api/ai/status` once on mount. A missing credential is a normal
+ * state, so it renders as a calm amber hint rather than an error. The pill names
+ * both the active provider and the model, because "which model produced this
+ * render" is the first question after a disappointing result.
  */
 export function StatusPill({ className }: { className?: string }) {
   const [status, setStatus] = useState<AiStatus | null>(null);
@@ -78,7 +108,7 @@ export function StatusPill({ className }: { className?: string }) {
           "border-success/40 bg-success/10 text-success inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-wide uppercase",
           className,
         )}
-        title={`Model: ${status.model} · Backend: ${modeLabel(status.mode)}`}
+        title={`Provider: ${status.provider} · Backend: ${modeLabel(status.mode)} · Model: ${status.model}`}
       >
         <CircleCheck aria-hidden="true" className="size-3" />
         AI ready &middot; {modeLabel(status.mode)}
@@ -87,16 +117,18 @@ export function StatusPill({ className }: { className?: string }) {
     );
   }
 
+  const hint = setupHint(status?.mode ?? "ai-studio");
+
   return (
     <span
       className={cn(
         "border-warning/40 bg-warning/10 text-warning inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-wide uppercase",
         className,
       )}
-      title="Add GEMINI_API_KEY to .env.local to enable generation"
+      title={hint.message}
     >
       <CircleAlert aria-hidden="true" className="size-3" />
-      Add GEMINI_API_KEY
+      {hint.variable}
       <span className="text-warning/70 normal-case">{modeLabel(status?.mode ?? "ai-studio")}</span>
     </span>
   );

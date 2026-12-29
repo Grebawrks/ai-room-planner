@@ -1,11 +1,21 @@
 import "server-only";
 
-import type { AiBackendMode } from "@/types/studio";
+import {
+  AI_PROVIDER_IDS,
+  type AiBackendMode,
+  type AiProviderId,
+  type AiProviderPreference,
+} from "@/types/studio";
 
 /**
- * Gemini configuration, read only on the server.
+ * Server-only AI configuration.
  *
- * Two things make this module more than a `process.env` wrapper:
+ * Phase 4 shipped a single Gemini provider. Phase 5C adds a second, free one:
+ * Hugging Face image-to-image inference, which needs no billing account. Both
+ * stay available and are selected by `AI_PROVIDER`, so a missing Hugging Face
+ * token never breaks an existing Gemini setup.
+ *
+ * Two things make the Gemini half more than a `process.env` wrapper:
  *
  * 1. **Vertex Express auto-detection.** Keys issued by Vertex AI Express Mode
  *    start with `AQ.` and fail to authenticate against the AI Studio endpoint.
@@ -15,19 +25,31 @@ import type { AiBackendMode } from "@/types/studio";
  *    which is not a valid model id on Express Mode. It is mapped to the current
  *    model so an existing `.env.local` keeps working without manual editing.
  *
- * The API key must never reach the browser, so this module is guarded with
+ * No secret ever reaches the browser, so this module is guarded with
  * `server-only`: importing it from a Client Component is a build error rather
  * than a silent leak.
  */
 
-/** Current image model, valid on both AI Studio and Vertex Express. */
+/** Current Gemini image model, valid on both AI Studio and Vertex Express. */
 export const DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-image";
 
-/** Used only when the primary model is not found on this backend. */
+/** Used only when the primary Gemini model is not found on this backend. */
 export const FALLBACK_IMAGE_MODEL = "gemini-2.5-flash-image";
 
 /**
- * Old model ids mapped to their replacement.
+ * Open-weight image-editing model used through Hugging Face Inference Providers.
+ *
+ * It is an instruction-driven *image editor*: it takes the room photo plus a
+ * prompt and returns an edited version of that same photo, which is exactly the
+ * shape of a redesign request.
+ */
+export const DEFAULT_HF_IMAGE_MODEL = "black-forest-labs/FLUX.1-Kontext-dev";
+
+/** Second open-weight editor, tried once when the primary is unavailable. */
+export const FALLBACK_HF_IMAGE_MODEL = "Qwen/Qwen-Image-Edit";
+
+/**
+ * Old Gemini model ids mapped to their replacement.
  *
  * Kept as data rather than an `if` so a future rename is a one-line change.
  */
@@ -47,7 +69,32 @@ export interface GeminiConfig {
   model: string;
   /** `true` when the key belongs to Vertex AI Express Mode. */
   useVertex: boolean;
+  mode: Exclude<AiBackendMode, "huggingface">;
+}
+
+export interface HuggingFaceConfig {
+  /** User access token from https://huggingface.co/settings/tokens. */
+  token: string;
+  /** Configured image-to-image model. */
+  model: string;
+}
+
+/**
+ * The provider that will actually serve the next request.
+ *
+ * Only the selected provider's credential is exposed; the other stays `null` so
+ * a caller cannot accidentally use a backend that was not chosen.
+ */
+export interface ActiveAiProvider {
+  provider: AiProviderId;
+  /** Model that will be used for this provider. */
+  model: string;
+  /** Backend label for the status pill. */
   mode: AiBackendMode;
+  /** True only when the selected provider has a usable credential. */
+  configured: boolean;
+  huggingface: HuggingFaceConfig | null;
+  gemini: GeminiConfig | null;
 }
 
 /** Resolve an env model id to a valid one, following the alias table. */
@@ -59,8 +106,15 @@ export function normaliseModelName(raw: string | undefined): string {
   return LEGACY_MODEL_ALIASES[value] ?? value;
 }
 
+/** Resolve the Hugging Face model id, falling back to the default editor. */
+export function normaliseHuggingFaceModel(raw: string | undefined): string {
+  const value = typeof raw === "string" ? raw.trim() : "";
+
+  return value.length === 0 ? DEFAULT_HF_IMAGE_MODEL : value;
+}
+
 /**
- * Decide which backend a key belongs to.
+ * Decide which Gemini backend a key belongs to.
  *
  * An explicit `GEMINI_USE_VERTEX=true` wins, but the `AQ.` prefix is treated as
  * authoritative too: a Vertex Express key simply cannot talk to AI Studio.
@@ -102,36 +156,144 @@ export function getGeminiConfig(): GeminiConfig | null {
   };
 }
 
-/** True when AI generation is available. Safe to call from any server code. */
+/** True when the Gemini credential looks real enough to call the API. */
+function isUsableHuggingFaceToken(token: string): boolean {
+  if (token.length < 20) return false;
+  if (token.startsWith("your-")) return false;
+
+  // The literal variable name copied into the file by mistake.
+  return token !== "HF_TOKEN";
+}
+
+/**
+ * Read and validate the Hugging Face environment.
+ *
+ * The default free tier is enough to generate images, so a token alone switches
+ * `auto` mode over to Hugging Face without touching any Gemini setting.
+ */
+export function getHuggingFaceConfig(): HuggingFaceConfig | null {
+  const rawToken = process.env.HF_TOKEN;
+
+  if (typeof rawToken !== "string") return null;
+
+  const token = rawToken.trim();
+
+  if (!isUsableHuggingFaceToken(token)) return null;
+
+  return {
+    token,
+    model: normaliseHuggingFaceModel(process.env.HF_IMAGE_MODEL),
+  };
+}
+
+/** True when AI generation is available on Hugging Face. */
+export function isHuggingFaceConfigured(): boolean {
+  return getHuggingFaceConfig() !== null;
+}
+
+/** True when AI generation is available on Gemini. */
 export function isGeminiConfigured(): boolean {
   return getGeminiConfig() !== null;
+}
+
+/**
+ * Parse `AI_PROVIDER`.
+ *
+ * An unknown or missing value degrades to `auto` rather than throwing: a typo in
+ * `.env.local` must not take the Studio down.
+ */
+export function resolveProviderPreference(
+  raw: string | undefined = process.env.AI_PROVIDER,
+): AiProviderPreference {
+  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+
+  return (AI_PROVIDER_IDS as readonly string[]).includes(value)
+    ? (value as AiProviderPreference)
+    : "auto";
+}
+
+/**
+ * Pick the provider for the next request.
+ *
+ * `auto` prefers Hugging Face whenever `HF_TOKEN` is set, because that path is
+ * free and needs no card. Otherwise it keeps the Gemini behaviour from Phase 4.
+ * An explicit `AI_PROVIDER` always wins, even when that provider is not
+ * configured: silently switching would hide a misconfiguration.
+ */
+export function resolveActiveProvider(): ActiveAiProvider {
+  const preference = resolveProviderPreference();
+  const huggingface = getHuggingFaceConfig();
+  const gemini = getGeminiConfig();
+
+  const provider: AiProviderId =
+    preference === "huggingface"
+      ? "huggingface"
+      : preference === "gemini"
+        ? "gemini"
+        : huggingface !== null
+          ? "huggingface"
+          : "gemini";
+
+  if (provider === "huggingface") {
+    return {
+      provider,
+      mode: "huggingface",
+      model: huggingface?.model ?? DEFAULT_HF_IMAGE_MODEL,
+      configured: huggingface !== null,
+      huggingface,
+      gemini: null,
+    };
+  }
+
+  return {
+    provider,
+    mode: gemini?.mode ?? resolveUnconfiguredGeminiMode(),
+    model: gemini?.model ?? DEFAULT_IMAGE_MODEL,
+    configured: gemini !== null,
+    huggingface: null,
+    gemini,
+  };
+}
+
+/**
+ * Backend a Gemini key *would* resolve to.
+ *
+ * Used only when Gemini is selected but nothing is configured, so the setup
+ * instructions can still name the right endpoint.
+ */
+function resolveUnconfiguredGeminiMode(): Exclude<AiBackendMode, "huggingface"> {
+  const rawKey = process.env.GEMINI_API_KEY?.trim() ?? "";
+
+  return detectVertexMode(rawKey, process.env.GEMINI_USE_VERTEX)
+    ? "vertex-express"
+    : "ai-studio";
+}
+
+/** True when the active provider has a usable credential. */
+export function isAiConfigured(): boolean {
+  return resolveActiveProvider().configured;
+}
+
+/** Provider that will serve the next request. */
+export function resolveProviderId(): AiProviderId {
+  return resolveActiveProvider().provider;
 }
 
 /**
  * Model name for the client-facing status pill.
  *
  * Exposes the model (not a secret) so the Studio can show what will be used,
- * and still reports the default when nothing is configured.
+ * and still reports the provider's default when nothing is configured.
  */
 export function resolveModelName(): string {
-  return getGeminiConfig()?.model ?? DEFAULT_IMAGE_MODEL;
+  return resolveActiveProvider().model;
 }
 
 /**
  * Backend mode for the status pill.
  *
- * Reads the model too, so the pill can be rendered without touching the key.
+ * Reads the model too, so the pill can be rendered without touching a secret.
  */
 export function resolveBackendMode(): AiBackendMode {
-  const config = getGeminiConfig();
-
-  if (config !== null) return config.mode;
-
-  // Nothing configured: still report what an `AQ.` key would resolve to, so the
-  // setup instructions can be accurate.
-  const rawKey = process.env.GEMINI_API_KEY?.trim() ?? "";
-
-  return detectVertexMode(rawKey, process.env.GEMINI_USE_VERTEX)
-    ? "vertex-express"
-    : "ai-studio";
+  return resolveActiveProvider().mode;
 }
