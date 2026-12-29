@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { DEMO_PROJECTS } from "@/data/demoProjects";
 import { useIsClient } from "@/lib/hooks/useIsClient";
@@ -19,6 +19,7 @@ import {
   saveCloudProject,
 } from "@/lib/storage/cloudProjects";
 import { getProjectsRepository } from "@/lib/storage/projectsStorage";
+import { mergeProjectsWithDemos } from "@/lib/storage/projectMerge";
 import { useProjects } from "@/lib/storage/projectsStore";
 import type { RoomProject, RoomProjectContent } from "@/types/architecture";
 
@@ -126,8 +127,18 @@ export function useProjectsData(): ProjectsData {
   const isLoading = !isClient || (configured && cloud.status === "loading") ||
     (configured && cloud.status === "idle");
 
+  // The local repository already attaches demos, and a cloud refresh may have
+  // been merged earlier, so this must be idempotent: attaching demos again skips
+  // ids that are already present instead of appending a second copy. Memoised so
+  // its reference only changes when the underlying data does, which keeps the
+  // dashboard's own `useMemo` chain stable.
+  const projects = useMemo(
+    () => mergeProjectsWithDemos(userProjects, DEMO_PROJECTS),
+    [userProjects],
+  );
+
   return {
-    projects: [...userProjects, ...DEMO_PROJECTS],
+    projects,
     source,
     isLoading,
     error: cloud.error,

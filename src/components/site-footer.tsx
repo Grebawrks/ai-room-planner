@@ -22,8 +22,14 @@ const LISTS = [
  *
  * Generous top space, one hairline, three quiet columns: the page ends the way a
  * printed catalogue ends, with credits rather than another call to action.
+ *
+ * The signature line at the foot is deliberately typographic rather than
+ * decorative — a name set in the mono face with one bronze accent, the way a
+ * print carries its maker's mark. No logo, no badge, no second call to action.
  */
 export function SiteFooter() {
+  const year = new Date().getFullYear();
+
   return (
     <footer className="border-border-subtle mt-auto border-t">
       <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-10 px-5 py-14 sm:px-8 md:flex-row md:justify-between">
@@ -31,7 +37,7 @@ export function SiteFooter() {
           <div className="flex items-center gap-2.5">
             <span
               aria-hidden="true"
-              className="border-primary/35 text-primary grid size-7 place-items-center rounded border font-editorial text-[11px] leading-none font-semibold"
+              className="border-primary/35 text-primary font-editorial grid size-7 place-items-center rounded border text-[11px] leading-none font-semibold"
             >
               AR
             </span>
@@ -67,9 +73,22 @@ export function SiteFooter() {
       </div>
 
       <div className="border-border-subtle border-t">
-        <div className="text-muted-foreground mx-auto flex w-full max-w-[1600px] flex-col gap-1.5 px-5 py-5 font-mono text-[10px] sm:flex-row sm:justify-between sm:px-8">
-          <span>AI Room Planner · architectural studio</span>
-          <span>All measurements in metres</span>
+        <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-2 px-5 py-5 sm:flex-row sm:items-baseline sm:justify-between sm:px-8">
+          <p className="text-muted-foreground flex flex-wrap items-baseline gap-x-2 gap-y-1 font-mono text-[10px]">
+            <span className="font-editorial text-foreground text-[13px] tracking-tight">
+              AI Room Planner Studio
+            </span>
+            <span aria-hidden="true" className="bg-border-strong h-3 w-px self-center" />
+            <span>
+              Designed &amp; built by{" "}
+              <span className="text-primary font-medium">Emin Grebić</span>
+            </span>
+          </p>
+
+          <p className="text-muted-foreground font-mono text-[10px]">
+            <span className="text-foreground font-medium">&copy; {year}</span> &middot; All
+            measurements in metres
+          </p>
         </div>
       </div>
     </footer>

@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 
 import type { RoomProject } from "@/types/architecture";
 
+import { dedupeProjectsById } from "./projectMerge";
 import { getProjectsRepository, PROJECTS_CHANGED_EVENT } from "./projectsStorage";
 
 /**
@@ -33,7 +34,9 @@ function signatureOf(projects: readonly RoomProject[]): string {
 
 /** Current projects, with a reference that only changes when the data changes. */
 export function getProjectsSnapshot(): RoomProject[] {
-  const projects = getProjectsRepository().list();
+  // Last line of defence before React sees the list: one entry per id means one
+  // `key` per card, whatever the repository or a stale payload produced.
+  const projects = dedupeProjectsById(getProjectsRepository().list());
   const signature = signatureOf(projects);
 
   if (signature !== cachedSignature) {

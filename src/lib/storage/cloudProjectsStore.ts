@@ -3,6 +3,7 @@
 import { DEMO_PROJECTS } from "@/data/demoProjects";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { listCloudProjects } from "@/lib/storage/cloudProjects";
+import { mergeProjectsWithDemos } from "@/lib/storage/projectMerge";
 import type { RoomProject } from "@/types/architecture";
 
 /**
@@ -118,8 +119,11 @@ export function refreshCloudProjects(): Promise<void> {
 
 /**
  * Mirror the projects the user sees.
- * Demos are appended so they are always visible and always read-only.
+ *
+ * Demos are attached so they are always visible and always read-only. The merge
+ * is idempotent: a demo id that is already present is skipped, so a caller that
+ * receives an already merged list cannot end up rendering the same card twice.
  */
 export function withDemos(projects: readonly RoomProject[]): RoomProject[] {
-  return [...projects, ...DEMO_PROJECTS];
+  return mergeProjectsWithDemos(projects, DEMO_PROJECTS);
 }

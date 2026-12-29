@@ -1,4 +1,5 @@
 import { DEMO_PROJECTS, getDemoProject } from "@/data/demoProjects";
+import { dedupeProjectsById, mergeProjectsWithDemos } from "./projectMerge";
 import type {
   ProjectKind,
   RoomProject,
@@ -29,7 +30,10 @@ import { createEmptyProjectContent } from "@/types/architecture";
  * cost no storage quota.
  */
 
-const STORAGE_KEY = "ai-room-planner:projects:v1";
+/** Exported so tests can stage a stale payload without duplicating the literal. */
+export const PROJECTS_STORAGE_KEY = "ai-room-planner:projects:v1";
+
+const STORAGE_KEY = PROJECTS_STORAGE_KEY;
 const WIZARD_DRAFT_KEY = "ai-room-planner:wizard-draft:v1";
 const SCHEMA_VERSION = 1;
 
@@ -119,12 +123,16 @@ function readEnvelope(): StoredEnvelope {
     ) {
       const envelope = parsed as StoredEnvelope;
       // Ignore anything that is not a draft: demos must come from code only.
-      const projects = envelope.projects.filter(
-        (project): project is RoomProject =>
-          typeof project === "object" &&
-          project !== null &&
-          typeof project.id === "string" &&
-          project.kind === "draft",
+      // De-duplicate on read as well, so a payload written by an older build (or
+      // by two tabs at once) can never surface the same id twice.
+      const projects = dedupeProjectsById(
+        envelope.projects.filter(
+          (project): project is RoomProject =>
+            typeof project === "object" &&
+            project !== null &&
+            typeof project.id === "string" &&
+            project.kind === "draft",
+        ),
       );
 
       return { version: SCHEMA_VERSION, projects };
@@ -169,7 +177,10 @@ function sortNewestFirst(projects: RoomProject[]): RoomProject[] {
 export const localProjectsRepository: ProjectsRepository = {
   list() {
     const drafts = readEnvelope().projects;
-    return sortNewestFirst([...drafts, ...DEMO_PROJECTS]);
+    // Attaching demos is idempotent: a demo whose id already exists is skipped,
+    // so repeated reads (Strict Mode double-mount, a re-render, another tab)
+    // always yield one entry per id.
+    return sortNewestFirst(mergeProjectsWithDemos(drafts, DEMO_PROJECTS));
   },
 
   get(id) {
@@ -201,7 +212,12 @@ export const localProjectsRepository: ProjectsRepository = {
 
       const projects = [...envelope.projects];
       projects[existingIndex] = updated;
-      writeEnvelope({ version: SCHEMA_VERSION, projects });
+      // Dedupe before writing: an update must also repair a payload that already
+      // holds two copies of this id from an earlier build.
+      writeEnvelope({
+        version: SCHEMA_VERSION,
+        projects: dedupeProjectsById(projects),
+      });
       return updated;
     }
 
@@ -216,7 +232,7 @@ export const localProjectsRepository: ProjectsRepository = {
 
     writeEnvelope({
       version: SCHEMA_VERSION,
-      projects: [...envelope.projects, created],
+      projects: dedupeProjectsById([...envelope.projects, created]),
     });
 
     return created;

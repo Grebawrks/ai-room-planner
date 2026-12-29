@@ -19,6 +19,7 @@ import { BeforeAfterSlider } from "@/components/studio/before-after-slider";
 import { getInteriorStyle, INTERIOR_STYLES } from "@/data/interiorStyles";
 import { getRoomType, ROOM_TYPES } from "@/data/roomCatalog";
 import { calculateFloorArea } from "@/lib/architecture/validation";
+import { dedupeProjectsById } from "@/lib/storage/projectMerge";
 import { useProjectsData } from "@/lib/storage/useProjectsData";
 import { cn } from "@/lib/utils";
 import type { RoomTypeId, StyleId } from "@/types/architecture";
@@ -43,19 +44,26 @@ export function ProjectsDashboard() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  // De-duplicate immediately before rendering. Every upstream layer already
+  // aims for one entry per id, but this is the component that hands the cards
+  // their React `key`, so it guarantees the invariant itself instead of trusting
+  // a caller. A stale `localStorage` payload or a Strict Mode double-mount can
+  // therefore never produce two cards with the same key.
+  const uniqueProjects = useMemo(() => dedupeProjectsById(projects), [projects]);
+
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
 
-    return projects.filter((project) => {
+    return uniqueProjects.filter((project) => {
       if (query.length > 0 && !project.name.toLowerCase().includes(query)) return false;
       if (roomTypeFilter !== "all" && project.roomType !== roomTypeFilter) return false;
       if (styleFilter !== "all" && project.style.styleId !== styleFilter) return false;
       return true;
     });
-  }, [projects, search, roomTypeFilter, styleFilter]);
+  }, [uniqueProjects, search, roomTypeFilter, styleFilter]);
 
-  const draftCount = projects.filter((project) => project.kind === "draft").length;
-  const demoCount = projects.length - draftCount;
+  const draftCount = uniqueProjects.filter((project) => project.kind === "draft").length;
+  const demoCount = uniqueProjects.length - draftCount;
   const hasActiveFilters =
     search.trim().length > 0 || roomTypeFilter !== "all" || styleFilter !== "all";
 

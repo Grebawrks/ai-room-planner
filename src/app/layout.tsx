@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Cormorant_Garamond, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 
 import { SiteFooter } from "@/components/site-footer";
+import { SiteFooterGate } from "@/components/site-footer-gate";
 import { SiteHeader } from "@/components/site-header";
 import { cn } from "@/lib/utils";
 
@@ -70,7 +71,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="flex min-h-full flex-col antialiased">
         <SiteHeader />
         <div className="flex-1">{children}</div>
-        <SiteFooter />
+        {/* The Studio is a viewport-height split screen and carries its own
+            one-line signature instead of this colophon footer. */}
+        <SiteFooterGate>
+          <SiteFooter />
+        </SiteFooterGate>
       </body>
     </html>
   );

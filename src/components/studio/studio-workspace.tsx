@@ -530,6 +530,13 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
               {saveError}
             </p>
           ) : null}
+
+          {/* The Studio hides the site footer to keep the split screen exactly one
+              viewport tall, so the credit lives here instead: one quiet line,
+              inside the pinned action bar, costing no canvas height. */}
+          <p className="text-muted-foreground/80 pt-0.5 text-center font-mono text-[9px] tracking-[0.14em] uppercase">
+            Built by <span className="text-primary">Emin Grebić</span>
+          </p>
         </div>
       </aside>
 
