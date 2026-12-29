@@ -2,13 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { AuthForm } from "@/components/auth/auth-form";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 
 export const metadata: Metadata = {
@@ -20,44 +14,48 @@ export default function RegisterPage() {
   const configured = isSupabaseConfigured();
 
   return (
-    <main className="mx-auto flex w-full max-w-md flex-col gap-6 px-5 py-16">
-      <header className="flex flex-col gap-2">
-        <h1 className="text-3xl font-semibold tracking-tight">Create account</h1>
-        <p className="text-muted-foreground text-sm">
-          An account keeps your projects and reference photos in the cloud.
-        </p>
-      </header>
-
-      {!configured ? (
-        <div className="border-warning/40 bg-warning/5 text-warning rounded-lg border p-4 text-sm">
-          <p className="font-medium">Cloud accounts are not configured.</p>
-          <p className="mt-1 text-xs opacity-90">
-            Add <code className="font-mono">NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
-            <code className="font-mono">NEXT_PUBLIC_SUPABASE_ANON_KEY</code> to{" "}
-            <code className="font-mono">.env.local</code> to enable registration.
+    <main className="studio-vignette flex min-h-[calc(100vh-3.5rem)] items-center justify-center px-4 py-12">
+      <div className="flex w-full max-w-sm flex-col gap-5">
+        <div className="flex flex-col gap-1">
+          <p className="text-muted-foreground font-mono text-[10px] tracking-[0.18em] uppercase">
+            Account
+          </p>
+          <h1 className="font-editorial text-2xl font-semibold">Create account</h1>
+          <p className="text-muted-foreground text-xs">
+            An account keeps your projects and reference photos in the cloud.
           </p>
         </div>
-      ) : null}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>New account</CardTitle>
-          <CardDescription>
-            If email confirmation is enabled in Supabase, you will receive a link to click
-            before your first sign in.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <AuthForm mode="signup" />
-        </CardContent>
-      </Card>
+        {!configured ? (
+          <div className="border-warning/40 bg-warning/5 text-warning rounded-lg border px-3 py-2.5 text-[11px] leading-relaxed">
+            <p className="font-medium">Cloud accounts are not configured.</p>
+            <p className="mt-1 opacity-90">
+              Add your Supabase keys to <code className="font-mono">.env.local</code> to
+              enable registration.
+            </p>
+          </div>
+        ) : null}
 
-      <p className="text-muted-foreground text-center text-xs">
-        <Link href="/designer" className="hover:text-foreground underline">
-          Continue without an account
-        </Link>{" "}
-        &middot; projects stay in this browser
-      </p>
+        <Card>
+          <CardHeader>
+            <CardTitle>New account</CardTitle>
+            <CardDescription>
+              If email confirmation is enabled in Supabase you will receive a link to click
+              before your first sign in.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="pt-4">
+            <AuthForm mode="signup" />
+          </CardContent>
+        </Card>
+
+        <p className="text-muted-foreground text-center text-[11px]">
+          <Link href="/designer" className="hover:text-foreground underline">
+            Continue without an account
+          </Link>{" "}
+          &middot; projects stay in this browser
+        </p>
+      </div>
     </main>
   );
 }

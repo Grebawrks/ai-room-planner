@@ -12,12 +12,7 @@ interface AuthFormProps {
   mode: "signin" | "signup";
 }
 
-/**
- * Shared sign in / sign up form.
- *
- * Both modes use the same Server Action contract (`AuthFormState`), so the
- * validation and error rendering live here once instead of twice.
- */
+/** Shared sign in / sign up form, styled for the dark studio theme. */
 export function AuthForm({ mode }: AuthFormProps) {
   const isSignUp = mode === "signup";
   const action = isSignUp ? signUpAction : signInAction;
@@ -30,14 +25,14 @@ export function AuthForm({ mode }: AuthFormProps) {
   const errorFor = (field: string) => state.fieldErrors[field]?.[0];
 
   return (
-    <form action={formAction} className="flex flex-col gap-5" noValidate>
+    <form action={formAction} className="flex flex-col gap-4" noValidate>
       {state.message ? (
         <p
           role="alert"
           className={
             state.status === "success"
-              ? "bg-success/10 text-success rounded-lg px-4 py-3 text-sm"
-              : "bg-danger/10 text-danger rounded-lg px-4 py-3 text-sm"
+              ? "border-success/40 bg-success/10 text-success rounded-lg border px-3 py-2 text-xs"
+              : "border-danger/40 bg-danger/10 text-danger rounded-lg border px-3 py-2 text-xs"
           }
         >
           {state.message}
@@ -91,7 +86,7 @@ export function AuthForm({ mode }: AuthFormProps) {
         </Field>
       ) : null}
 
-      <Button type="submit" disabled={isPending} className="w-full">
+      <Button type="submit" size="md" disabled={isPending} className="mt-1 w-full">
         {isPending
           ? isSignUp
             ? "Creating account…"
@@ -101,18 +96,18 @@ export function AuthForm({ mode }: AuthFormProps) {
             : "Sign in"}
       </Button>
 
-      <p className="text-muted-foreground text-center text-sm">
+      <p className="text-muted-foreground text-center text-xs">
         {isSignUp ? (
           <>
             Already have an account?{" "}
-            <Link href="/login" className="text-primary font-medium hover:underline">
+            <Link href="/login" className="text-primary hover:underline">
               Sign in
             </Link>
           </>
         ) : (
           <>
             No account yet?{" "}
-            <Link href="/register" className="text-primary font-medium hover:underline">
+            <Link href="/register" className="text-primary hover:underline">
               Create one
             </Link>
           </>

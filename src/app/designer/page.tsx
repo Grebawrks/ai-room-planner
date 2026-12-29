@@ -1,25 +1,26 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
-import { DesignerWizard } from "@/components/designer/designer-wizard";
+import { StudioWorkspaceLoader } from "@/components/studio/studio-workspace-loader";
 
 export const metadata: Metadata = {
-  title: "Designer",
+  title: "AI Studio",
   description:
-    "Walk through five steps to describe a room, choose a style and save a draft project ready for AI visualisation.",
+    "Split-screen architectural studio: load a room, choose a mode and style, and generate a structure-locked redesign.",
 };
 
 export default function DesignerPage() {
   return (
-    <main className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-5 py-10">
-      <header className="flex flex-col gap-2">
-        <h1 className="text-3xl font-semibold tracking-tight">Room designer</h1>
-        <p className="text-muted-foreground max-w-2xl text-sm">
-          Describe the room, pick a direction and save a draft. Your work is kept in this
-          browser as you move between steps.
-        </p>
-      </header>
-
-      <DesignerWizard />
+    <main className="studio-vignette min-h-[calc(100vh-3.5rem)]">
+      <Suspense
+        fallback={
+          <div className="flex min-h-[60vh] items-center justify-center">
+            <p className="text-muted-foreground font-mono text-xs">Preparing the Studio…</p>
+          </div>
+        }
+      >
+        <StudioWorkspaceLoader />
+      </Suspense>
     </main>
   );
 }

@@ -4,7 +4,7 @@ import { ProjectDetail } from "@/components/projects/project-detail";
 
 export const metadata: Metadata = {
   title: "Project",
-  description: "Full details of a saved room project, including spatial checks.",
+  description: "Full project details, AI renders and architectural specifications.",
 };
 
 export default async function ProjectDetailPage({
@@ -15,7 +15,7 @@ export default async function ProjectDetailPage({
   const { id } = await params;
 
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-5 py-10">
+    <main className="mx-auto flex w-full max-w-5xl flex-col gap-5 px-4 py-8 sm:px-6">
       <ProjectDetail projectId={id} />
     </main>
   );

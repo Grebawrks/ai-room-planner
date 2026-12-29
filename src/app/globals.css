@@ -1,4 +1,4 @@
-﻿@import "tailwindcss" source(none);
+@import "tailwindcss" source(none);
 
 /*
  * Tailwind source detection is explicit on purpose.
@@ -16,61 +16,71 @@
 @source "../lib/auth/**/*.{ts,tsx}";
 @source "../lib/hooks/**/*.{ts,tsx}";
 @source "../lib/storage/**/*.{ts,tsx}";
+@source "../lib/studio/**/*.{ts,tsx}";
 @source "../lib/supabase/**/*.{ts,tsx}";
 @source "../lib/utils.ts";
+@source "../types/**/*.{ts,tsx}";
 
 /*
- * Design tokens.
- * A single neutral palette drives the whole UI so components never hard-code
- * colours. Dark mode follows the operating system preference.
+ * Design tokens - "architectural studio".
+ *
+ * A single dark palette drives the whole UI: obsidian surfaces, warm off-white
+ * text, hairline white borders and a brushed-brass accent. No purple AI
+ * gradients anywhere. Technical figures (m², dimensions, hex codes) use the
+ * monospace stack.
  */
 :root {
-  --background: #f7f7f8;
-  --surface: #ffffff;
-  --surface-muted: #f1f2f4;
-  --border: #e2e4e9;
-  --foreground: #14161a;
-  --muted-foreground: #5c6370;
-  --primary: #2f6bff;
-  --primary-foreground: #ffffff;
-  --success: #157f3c;
-  --warning: #b25e00;
-  --danger: #c02626;
-  --plan-floor: #f3f4f7;
-  --plan-wall: #2b2f36;
-  --plan-item: #2f6bff;
-  --plan-item-soft: #b9cdff;
-}
+  /* Surfaces, darkest to lightest */
+  --studio-void: #0b0c0e;
+  --studio-base: #131519;
+  --studio-raised: #1b1e24;
+  --studio-overlay: #22262e;
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0d0f13;
-    --surface: #15181e;
-    --surface-muted: #1c2027;
-    --border: #2a2f38;
-    --foreground: #eceef2;
-    --muted-foreground: #9aa2b1;
-    --primary: #5b8bff;
-    --primary-foreground: #0d0f13;
-    --success: #4ade80;
-    --warning: #fbbf24;
-    --danger: #f87171;
-    --plan-floor: #191d24;
-    --plan-wall: #c9d1e0;
-    --plan-item: #5b8bff;
-    --plan-item-soft: #2b3f6b;
-  }
+  --background: #0b0c0e;
+  --surface: #131519;
+  --surface-muted: #1b1e24;
+  --surface-raised: #1b1e24;
+
+  /* Hairline borders: white at 10% is the studio's signature edge. */
+  --border: rgb(255 255 255 / 0.1);
+  --border-strong: rgb(255 255 255 / 0.18);
+
+  /* Warm off-white text, never pure #fff. */
+  --foreground: #f2efe9;
+  --muted-foreground: #9c968b;
+
+  /* Brushed brass / warm sand accent. */
+  --primary: #c8a96a;
+  --primary-foreground: #0b0c0e;
+  --accent: #c8a96a;
+  --accent-foreground: #0b0c0e;
+  --accent-soft: rgb(200 169 106 / 0.14);
+
+  --success: #7fb069;
+  --warning: #d9a441;
+  --danger: #d97066;
+
+  /* Canvas / plan drawing */
+  --plan-floor: #1b1e24;
+  --plan-wall: #c8a96a;
+  --plan-item: #c8a96a;
+  --plan-item-soft: #6b6354;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-surface: var(--surface);
   --color-surface-muted: var(--surface-muted);
+  --color-surface-raised: var(--surface-raised);
   --color-border-subtle: var(--border);
+  --color-border-strong: var(--border-strong);
   --color-foreground: var(--foreground);
   --color-muted-foreground: var(--muted-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent-soft: var(--accent-soft);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
@@ -78,7 +88,10 @@
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --font-mono:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --radius-studio: 0.75rem;
 }
 
 * {
@@ -97,11 +110,77 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Visible keyboard focus everywhere, without relying on per-component styles. */
+/* Technical figures: dimensions, areas, hex codes, model names. */
+.font-technical {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* Editorial headline treatment for the hero and section titles. */
+.font-editorial {
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+/* A very subtle vignette so large dark areas are not flat. */
+.studio-vignette {
+  background-image:
+    radial-gradient(
+      ellipse 80% 60% at 50% 0%,
+      rgb(200 169 106 / 0.06),
+      transparent 70%
+    ),
+    radial-gradient(ellipse 60% 50% at 100% 100%, rgb(255 255 255 / 0.03), transparent 70%);
+}
+
+/* Pulsing sweep used by the scanning overlay while a render is in flight. */
+@keyframes studio-scan {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(100%);
+  }
+}
+
+.studio-scan-line {
+  animation: studio-scan 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes studio-shimmer {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.studio-shimmer {
+  animation: studio-shimmer 1.8s ease-in-out infinite;
+}
+
 :focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
   border-radius: 4px;
+}
+
+/* Custom scrollbars inside the inspector keep the dark surface clean. */
+.studio-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.16) transparent;
+}
+
+.studio-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb {
+  background: rgb(255 255 255 / 0.16);
+  border-radius: 999px;
 }
 
 @media (prefers-reduced-motion: reduce) {

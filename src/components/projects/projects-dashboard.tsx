@@ -1,11 +1,21 @@
 "use client";
 
-import { AlertTriangle, Cloud, FilterX, HardDrive, Loader2, Plus, Search, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Cloud,
+  FilterX,
+  HardDrive,
+  Loader2,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
+import { BeforeAfterSlider } from "@/components/studio/before-after-slider";
 import { getInteriorStyle, INTERIOR_STYLES } from "@/data/interiorStyles";
 import { getRoomType, ROOM_TYPES } from "@/data/roomCatalog";
 import { calculateFloorArea } from "@/lib/architecture/validation";
@@ -16,14 +26,7 @@ import type { RoomTypeId, StyleId } from "@/types/architecture";
 type RoomTypeFilter = RoomTypeId | "all";
 type StyleFilter = StyleId | "all";
 
-/**
- * My Projects dashboard.
- *
- * Reads through `useProjectsData`, which transparently switches between the
- * cloud (Supabase) and local (localStorage) backends. This component never
- * knows which one is active beyond the small source badge, so swapping the
- * backend required no changes to the rendering logic.
- */
+/** My Projects dashboard, styled for the dark studio. */
 export function ProjectsDashboard() {
   const { projects, source, isLoading, error, remove } = useProjectsData();
 
@@ -74,22 +77,21 @@ export function ProjectsDashboard() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center gap-2 py-16">
+      <div className="flex items-center justify-center gap-2 py-20">
         <Loader2 aria-hidden="true" className="text-muted-foreground size-4 animate-spin" />
-        <p className="text-muted-foreground text-sm">Loading projects…</p>
+        <p className="text-muted-foreground font-mono text-xs">Loading projects…</p>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* --- Notices -------------------------------------------------------- */}
+    <div className="flex flex-col gap-5">
       {error ? (
         <p
           role="alert"
-          className="border-danger/40 bg-danger/5 text-danger flex items-start gap-2 rounded-lg border p-3 text-sm"
+          className="border-danger/40 bg-danger/10 text-danger flex items-start gap-2 rounded-lg border p-3 text-xs"
         >
-          <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
           {error}
         </p>
       ) : null}
@@ -97,20 +99,22 @@ export function ProjectsDashboard() {
       {deleteError ? (
         <p
           role="alert"
-          className="border-danger/40 bg-danger/5 text-danger flex items-start gap-2 rounded-lg border p-3 text-sm"
+          className="border-danger/40 bg-danger/10 text-danger flex items-start gap-2 rounded-lg border p-3 text-xs"
         >
-          <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
           {deleteError}
         </p>
       ) : null}
 
-      {/* --- Summary -------------------------------------------------------- */}
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Saved projects" value={draftCount} />
-        <Stat label="Demo projects" value={demoCount} />
-        <Stat label="Showing" value={filtered.length} />
+      {/* Summary */}
+      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label="Saved" value={String(draftCount)} />
+        <Stat label="Demos" value={String(demoCount)} />
+        <Stat label="Showing" value={String(filtered.length)} />
         <div className="border-border-subtle bg-surface rounded-lg border p-3">
-          <dt className="text-muted-foreground text-xs">Storage</dt>
+          <dt className="text-muted-foreground font-mono text-[10px] tracking-wide uppercase">
+            Storage
+          </dt>
           <dd className="flex items-center gap-1.5 text-sm font-medium">
             {source === "cloud" ? (
               <>
@@ -120,42 +124,43 @@ export function ProjectsDashboard() {
             ) : (
               <>
                 <HardDrive aria-hidden="true" className="size-3.5" />
-                This browser
+                Browser
               </>
             )}
           </dd>
         </div>
       </dl>
 
-      {/* --- Toolbar -------------------------------------------------------- */}
-      <div className="border-border-subtle bg-surface flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-end">
-        <div className="flex flex-1 flex-col gap-1.5">
-          <label htmlFor="project-search" className="text-xs font-medium">
+      {/* Toolbar */}
+      <div className="border-border-subtle bg-surface flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-end">
+        <div className="flex flex-1 flex-col gap-1">
+          <label htmlFor="project-search" className="text-[10px] font-medium">
             Search
           </label>
           <div className="relative">
             <Search
               aria-hidden="true"
-              className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
+              className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
             />
             <Input
               id="project-search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search by project name"
-              className="pl-9"
+              placeholder="Search by name"
+              className="h-8 pl-8 text-xs"
             />
           </div>
         </div>
 
-        <div className="flex flex-col gap-1.5 sm:w-44">
-          <label htmlFor="room-type-filter" className="text-xs font-medium">
-            Room type
+        <div className="flex flex-col gap-1 sm:w-40">
+          <label htmlFor="room-type-filter" className="text-[10px] font-medium">
+            Room
           </label>
           <Select
             id="room-type-filter"
             value={roomTypeFilter}
             onChange={(event) => setRoomTypeFilter(event.target.value as RoomTypeFilter)}
+            className="h-8 text-xs"
           >
             <option value="all">All rooms</option>
             {ROOM_TYPES.map((type) => (
@@ -166,14 +171,15 @@ export function ProjectsDashboard() {
           </Select>
         </div>
 
-        <div className="flex flex-col gap-1.5 sm:w-44">
-          <label htmlFor="style-filter" className="text-xs font-medium">
+        <div className="flex flex-col gap-1 sm:w-40">
+          <label htmlFor="style-filter" className="text-[10px] font-medium">
             Style
           </label>
           <Select
             id="style-filter"
             value={styleFilter}
             onChange={(event) => setStyleFilter(event.target.value as StyleFilter)}
+            className="h-8 text-xs"
           >
             <option value="all">All styles</option>
             {INTERIOR_STYLES.map((style) => (
@@ -189,51 +195,66 @@ export function ProjectsDashboard() {
           size="sm"
           onClick={clearFilters}
           disabled={!hasActiveFilters}
-          className="sm:mb-0.5"
         >
-          <FilterX aria-hidden="true" className="size-4" />
+          <FilterX aria-hidden="true" className="size-3.5" />
           Clear
         </Button>
       </div>
 
-      {/* --- List ----------------------------------------------------------- */}
+      {/* List */}
       {projects.length === 0 ? (
         <EmptyState
           title="No projects yet"
           description="Design your first room and it will appear here."
           action={
             <ButtonLink href="/designer" size="sm">
-              <Plus aria-hidden="true" className="size-4" />
-              Open the designer
+              <Plus aria-hidden="true" className="size-3.5" />
+              Open the Studio
             </ButtonLink>
           }
         />
       ) : filtered.length === 0 ? (
         <EmptyState
-          title="No projects match these filters"
-          description="Try a different search term, or clear the filters to see everything again."
+          title="Nothing matches these filters"
+          description="Try a different search, or clear the filters."
           action={
             <Button variant="secondary" size="sm" onClick={clearFilters}>
-              <FilterX aria-hidden="true" className="size-4" />
+              <FilterX aria-hidden="true" className="size-3.5" />
               Clear filters
             </Button>
           }
         />
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((project) => {
             const roomType = getRoomType(project.roomType);
             const style = getInteriorStyle(project.style.styleId);
             const area = calculateFloorArea(project.dimensions);
             const isDraft = project.kind === "draft";
             const isDeleting = deletingId === project.id;
+            const renders = Array.isArray(project.generatedRenders)
+              ? project.generatedRenders
+              : [];
+            const latestRender = renders[0] as { dataUrl?: string } | undefined;
 
             return (
               <li key={project.id}>
-                <article className="border-border-subtle bg-surface flex h-full flex-col rounded-xl border shadow-sm">
-                  <div className="flex flex-1 flex-col gap-3 p-5">
+                <article className="border-border-subtle bg-surface hover:border-white/20 flex h-full flex-col overflow-hidden rounded-xl border transition-colors">
+                  {latestRender?.dataUrl ? (
+                    <Link href={`/projects/${project.id}`} className="block">
+                      <BeforeAfterSlider
+                        beforeSrc={latestRender.dataUrl}
+                        afterSrc={latestRender.dataUrl}
+                        mode="after"
+                        compact
+                        className="rounded-none border-0 border-b"
+                      />
+                    </Link>
+                  ) : null}
+
+                  <div className="flex flex-1 flex-col gap-2 p-4">
                     <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-base leading-snug font-semibold">
+                      <h3 className="text-sm leading-snug font-semibold">
                         <Link
                           href={`/projects/${project.id}`}
                           className="hover:text-primary transition-colors"
@@ -243,31 +264,37 @@ export function ProjectsDashboard() {
                       </h3>
                       <span
                         className={cn(
-                          "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase",
+                          "shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9px] tracking-wide uppercase",
                           isDraft
-                            ? "bg-primary/10 text-primary"
-                            : "bg-surface-muted text-muted-foreground",
+                            ? "border-primary/40 bg-primary/10 text-primary"
+                            : "border-border-subtle bg-surface-muted text-muted-foreground",
                         )}
                       >
                         {isDraft ? "Draft" : "Demo"}
                       </span>
                     </div>
 
-                    <p className="text-muted-foreground text-xs">
+                    <p className="text-muted-foreground text-[11px]">
                       {roomType.label} · {style.label}
                     </p>
 
-                    <dl className="grid grid-cols-2 gap-2 text-xs">
+                    <dl className="flex gap-4 font-mono text-[10px]">
                       <div>
-                        <dt className="text-muted-foreground">Size</dt>
-                        <dd className="font-medium tabular-nums">
-                          {project.dimensions.widthM} × {project.dimensions.lengthM} m
+                        <dt className="text-muted-foreground">size</dt>
+                        <dd className="font-medium">
+                          {project.dimensions.widthM}×{project.dimensions.lengthM}m
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-muted-foreground">Floor area</dt>
-                        <dd className="font-medium tabular-nums">{area} m²</dd>
+                        <dt className="text-muted-foreground">area</dt>
+                        <dd className="font-medium">{area} m²</dd>
                       </div>
+                      {renders.length > 0 ? (
+                        <div>
+                          <dt className="text-muted-foreground">renders</dt>
+                          <dd className="text-primary font-medium">{renders.length}</dd>
+                        </div>
+                      ) : null}
                     </dl>
 
                     <div className="flex gap-1" aria-hidden="true">
@@ -275,20 +302,16 @@ export function ProjectsDashboard() {
                         <span
                           key={swatch.hex}
                           title={`${swatch.name} ${swatch.hex}`}
-                          className="border-border-subtle size-4 rounded border"
+                          className="border-border-subtle size-3.5 rounded-sm border"
                           style={{ backgroundColor: swatch.hex }}
                         />
                       ))}
                     </div>
                   </div>
 
-                  <div className="border-border-subtle flex items-center justify-between gap-2 border-t px-5 py-3">
-                    <ButtonLink
-                      href={`/projects/${project.id}`}
-                      variant="secondary"
-                      size="sm"
-                    >
-                      View details
+                  <div className="border-border-subtle flex items-center justify-between gap-2 border-t px-4 py-2">
+                    <ButtonLink href={`/projects/${project.id}`} variant="secondary" size="sm">
+                      Open
                     </ButtonLink>
 
                     {isDraft ? (
@@ -300,7 +323,7 @@ export function ProjectsDashboard() {
                             onClick={() => void handleDelete(project.id)}
                             disabled={isDeleting}
                           >
-                            {isDeleting ? "Deleting…" : "Delete"}
+                            {isDeleting ? "…" : "Delete"}
                           </Button>
                           <Button
                             variant="ghost"
@@ -318,11 +341,13 @@ export function ProjectsDashboard() {
                           onClick={() => setConfirmingId(project.id)}
                           aria-label={`Delete ${project.name}`}
                         >
-                          <Trash2 aria-hidden="true" className="size-4" />
+                          <Trash2 aria-hidden="true" className="size-3.5" />
                         </Button>
                       )
                     ) : (
-                      <span className="text-muted-foreground text-[11px]">Read-only</span>
+                      <span className="text-muted-foreground font-mono text-[9px] uppercase">
+                        read-only
+                      </span>
                     )}
                   </div>
                 </article>
@@ -335,11 +360,13 @@ export function ProjectsDashboard() {
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
+function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="border-border-subtle bg-surface rounded-lg border p-3">
-      <dt className="text-muted-foreground text-xs">{label}</dt>
-      <dd className="text-xl font-semibold tabular-nums">{value}</dd>
+      <dt className="text-muted-foreground font-mono text-[10px] tracking-wide uppercase">
+        {label}
+      </dt>
+      <dd className="font-technical text-lg font-semibold">{value}</dd>
     </div>
   );
 }
@@ -354,9 +381,9 @@ function EmptyState({
   action: React.ReactNode;
 }) {
   return (
-    <div className="border-border-subtle bg-surface flex flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-16 text-center">
-      <h3 className="text-base font-semibold">{title}</h3>
-      <p className="text-muted-foreground max-w-md text-sm">{description}</p>
+    <div className="border-border-subtle bg-surface flex flex-col items-center gap-2.5 rounded-xl border border-dashed px-6 py-16 text-center">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      <p className="text-muted-foreground max-w-sm text-xs">{description}</p>
       {action}
     </div>
   );
