@@ -88,7 +88,7 @@ describe("resolveProviderPreference", () => {
 
 describe("normaliseHuggingFaceModel", () => {
   it("uses the documented default editor", () => {
-    expect(normaliseHuggingFaceModel(undefined)).toBe("black-forest-labs/FLUX.1-Kontext-dev");
+    expect(normaliseHuggingFaceModel(undefined)).toBe("black-forest-labs/FLUX.1-Kontext-Dev");
     expect(normaliseHuggingFaceModel("")).toBe(DEFAULT_HF_IMAGE_MODEL);
     expect(normaliseHuggingFaceModel("   ")).toBe(DEFAULT_HF_IMAGE_MODEL);
   });
@@ -278,7 +278,7 @@ describe("status helpers", () => {
 
 describe("model constants", () => {
   it("document the free image-editing pair", () => {
-    expect(DEFAULT_HF_IMAGE_MODEL).toBe("black-forest-labs/FLUX.1-Kontext-dev");
+    expect(DEFAULT_HF_IMAGE_MODEL).toBe("black-forest-labs/FLUX.1-Kontext-Dev");
     expect(FALLBACK_HF_IMAGE_MODEL).toBe("Qwen/Qwen-Image-Edit");
   });
 

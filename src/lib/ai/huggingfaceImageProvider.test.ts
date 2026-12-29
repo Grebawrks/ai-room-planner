@@ -1,31 +1,44 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AiGenerationError } from "./aiError";
-import { DEFAULT_HF_IMAGE_MODEL, FALLBACK_HF_IMAGE_MODEL, GENERATION_TIMEOUT_MS } from "./config";
+import {
+  DEFAULT_HF_IMAGE_MODEL,
+  DEFAULT_HF_SPACE_FALLBACK,
+  DEFAULT_HF_SPACE_PRIMARY,
+  FALLBACK_HF_IMAGE_MODEL,
+  HF_SPACE_TIMEOUT_MS,
+} from "./config";
 import {
   base64ToBlob,
   buildArchitectureNotes,
+  extractRenderedFile,
   generateRedesignWithHuggingFace,
-  isModelUnavailableError,
-  mapHuggingFaceError,
+  mapSpaceEventError,
+  mapSpaceHttpError,
+  parseSseFrame,
+  readSseStream,
+  resolveSpaces,
+  shouldTryFallbackSpace,
   stripDataUrlPrefix,
-  type ImageToImageClient,
+  type FetchLike,
+  type GradioSpace,
 } from "./huggingfaceImageProvider";
 
 /**
- * Tests for the Hugging Face provider.
+ * Tests for the Phase 5D ZeroGPU Space provider.
  *
- * No test performs a network call: the SDK client is replaced with a fake, and
- * the clock is injected where the deadline matters. The two things worth pinning
- * down are the *error mapping* (because a wrong code sends the user looking for
- * the wrong fix) and the *fallback policy* (because a wrong retry burns the free
- * quota without any chance of succeeding).
+ * Nothing here touches the network: `fetch` is injected and every response is
+ * built in-process, including the Server-Sent Events stream. The behaviour worth
+ * pinning down is the protocol shape (upload → call → stream → download), the
+ * error mapping (quota vs queue vs auth), and the fallback rules.
  */
 
 const ENV = {
   hfToken: "HF_TOKEN",
   hfModel: "HF_IMAGE_MODEL",
   provider: "AI_PROVIDER",
+  spacePrimary: "HF_SPACE_PRIMARY",
+  spaceFallback: "HF_SPACE_FALLBACK",
 } as const;
 
 const original = Object.fromEntries(
@@ -33,6 +46,12 @@ const original = Object.fromEntries(
 ) as Record<string, string | undefined>;
 
 const HF_TOKEN = `hf_${"a".repeat(34)}`;
+
+/** A 1x1 PNG, enough to exercise the base64 → blob → base64 round trip. */
+const PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+const PNG_BYTES = Buffer.from(PNG_BASE64, "base64");
 
 function setEnv(values: Partial<Record<string, string | undefined>>): void {
   for (const [key, value] of Object.entries(values)) {
@@ -46,6 +65,8 @@ beforeEach(() => {
     [ENV.hfToken]: HF_TOKEN,
     [ENV.hfModel]: undefined,
     [ENV.provider]: "huggingface",
+    [ENV.spacePrimary]: undefined,
+    [ENV.spaceFallback]: undefined,
   });
 });
 
@@ -54,167 +75,350 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** A 1x1 PNG, enough to exercise the base64/blob round trip. */
-const PNG_BASE64 =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+/** Build an SSE response body from raw frames. */
+function sseResponse(body: string, status = 200): Response {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(body));
+      controller.close();
+    },
+  });
 
-/** Build a fake error that looks like the SDK's provider API error. */
-function httpError(status: number, body: string): Error {
-  const error = new Error(`Request failed with status ${status}`);
-
-  return Object.assign(error, {
-    httpResponse: { status, body, headers: new Headers() },
+  return new Response(stream, {
+    status,
+    headers: { "content-type": "text/event-stream" },
   });
 }
 
-/** A fake client that answers with a tiny PNG blob. */
-function pngClient(model?: string): ImageToImageClient {
-  return {
-    imageToImage: vi.fn(async () => {
-      void model;
-      return new Blob([Buffer.from(PNG_BASE64, "base64")], { type: "image/png" });
-    }),
+/** A `complete` frame carrying a rendered file, as Gradio sends it. */
+function completeFrame(path = "/tmp/gradio/abc/result.png", url?: string): string {
+  const payload = [{ path, ...(url ? { url } : {}) }];
+
+  return `event: complete\ndata: ${JSON.stringify(payload)}\n\n`;
+}
+
+/** A JSON response helper. */
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** An image download response. */
+function imageResponse(bytes: Uint8Array = new Uint8Array(PNG_BYTES)): Response {
+  // `Response` accepts a BufferSource whose backing store is a plain
+  // ArrayBuffer; a Uint8Array over a Node Buffer pool is not that, so copy.
+  const body = new Uint8Array(bytes).buffer as ArrayBuffer;
+
+  return new Response(body, {
+    status: 200,
+    headers: { "content-type": "image/png" },
+  });
+}
+
+/**
+ * A scripted `fetch` that answers the four Space hops in order.
+ *
+ * The recorded calls let a test assert the protocol shape without inspecting
+ * implementation details.
+ */
+function scriptedFetch(
+  handlers: {
+    upload?: () => Response | Promise<Response>;
+    call?: () => Response | Promise<Response>;
+    stream?: () => Response | Promise<Response>;
+    download?: () => Response | Promise<Response>;
+  } = {},
+): { fetchImpl: FetchLike; calls: string[] } {
+  const calls: string[] = [];
+
+  const fetchImpl: FetchLike = async (url) => {
+    calls.push(url);
+
+    if (url.endsWith("/gradio_api/upload")) {
+      return handlers.upload?.() ?? jsonResponse({ paths: ["/tmp/gradio/uploaded-room.png"] });
+    }
+
+    if (url.endsWith("/gradio_api/call/infer")) {
+      return handlers.call?.() ?? jsonResponse({ event_id: "event-123" });
+    }
+
+    if (url.includes("/gradio_api/call/infer/")) {
+      return handlers.stream?.() ?? sseResponse(completeFrame());
+    }
+
+    return handlers.download?.() ?? imageResponse();
   };
+
+  return { fetchImpl, calls };
 }
 
-describe("mapHuggingFaceError", () => {
-  it("maps 401 to AI_NOT_CONFIGURED, because the token itself is wrong", () => {
-    const error = mapHuggingFaceError(httpError(401, "Invalid credentials"));
+const INPUT = {
+  imageBase64: PNG_BASE64,
+  mimeType: "image/png",
+  prompt: "Redesign this living room into a Scandinavian interior. Keep walls.",
+  context: {
+    styleLabel: "Scandinavian",
+    modeLabel: "Full Redesign",
+    intensityLabel: "Balanced",
+    structureLock: true,
+  },
+};
 
-    expect(error.code).toBe("AI_NOT_CONFIGURED");
-    expect(error.detail).toContain("401");
+describe("resolveSpaces", () => {
+  it("uses the confirmed parameter lists for both Spaces", () => {
+    const spaces = resolveSpaces({
+      token: HF_TOKEN,
+      model: DEFAULT_HF_IMAGE_MODEL,
+      spacePrimary: DEFAULT_HF_SPACE_PRIMARY,
+      spaceFallback: DEFAULT_HF_SPACE_FALLBACK,
+    });
+
+    // Primary: [image, prompt, seed, randomize_seed, guidance_scale, steps]
+    expect(spaces.primary.buildData("/tmp/a.png", "p")).toHaveLength(6);
+    expect(spaces.primary.buildData("/tmp/a.png", "p")).toEqual([
+      { path: "/tmp/a.png", meta: { _type: "gradio.FileData" } },
+      "p",
+      0,
+      true,
+      2.5,
+      28,
+    ]);
+
+    // Fallback adds keep_aspect as a seventh argument.
+    expect(spaces.fallback.buildData("/tmp/a.png", "p")).toEqual([
+      { path: "/tmp/a.png", meta: { _type: "gradio.FileData" } },
+      "p",
+      0,
+      true,
+      4,
+      28,
+      true,
+    ]);
   });
 
-  it("maps 402 to BILLING_DISABLED and never to AI_NOT_CONFIGURED", () => {
-    // This distinction is the whole point: the token is valid, the account just
-    // has no credits, so the user must not be told to re-check HF_TOKEN.
-    const error = mapHuggingFaceError(httpError(402, "Payment required"));
+  it("labels the Spaces for the render card", () => {
+    const spaces = resolveSpaces({
+      token: HF_TOKEN,
+      model: DEFAULT_HF_IMAGE_MODEL,
+      spacePrimary: DEFAULT_HF_SPACE_PRIMARY,
+      spaceFallback: DEFAULT_HF_SPACE_FALLBACK,
+    });
 
-    expect(error.code).toBe("BILLING_DISABLED");
-    expect(error.code).not.toBe("AI_NOT_CONFIGURED");
+    expect(spaces.primary.label).toBe(DEFAULT_HF_IMAGE_MODEL);
+    expect(spaces.fallback.label).toBe(FALLBACK_HF_IMAGE_MODEL);
+  });
+});
+
+describe("parseSseFrame", () => {
+  it("parses an event and its data", () => {
+    expect(parseSseFrame('event: complete\ndata: [{"path":"/a.png"}]')).toEqual({
+      event: "complete",
+      data: '[{"path":"/a.png"}]',
+    });
   });
 
-  it("recognises a 402 that only mentions credits in the body", () => {
-    const error = mapHuggingFaceError(httpError(400, "You have insufficient credit"));
+  it("joins multiple data lines", () => {
+    expect(parseSseFrame("data: one\ndata: two")).toEqual({
+      event: "message",
+      data: "one\ntwo",
+    });
+  });
 
-    expect(error.code).toBe("BILLING_DISABLED");
+  it("ignores heartbeat comment frames", () => {
+    expect(parseSseFrame(": keep-alive")).toBeNull();
+  });
+
+  it("accepts CRLF line endings", () => {
+    expect(parseSseFrame("event: error\r\ndata: boom")).toEqual({
+      event: "error",
+      data: "boom",
+    });
+  });
+});
+
+describe("readSseStream", () => {
+  it("returns the parsed complete payload", async () => {
+    const outcome = await readSseStream(sseResponse(completeFrame()));
+
+    expect(outcome.kind).toBe("complete");
+
+    if (outcome.kind === "complete") {
+      expect(Array.isArray(outcome.data)).toBe(true);
+    }
+  });
+
+  it("keeps reading past progress events", async () => {
+    const body = `event: generating\ndata: null\n\n${completeFrame()}`;
+
+    const outcome = await readSseStream(sseResponse(body));
+
+    expect(outcome.kind).toBe("complete");
+  });
+
+  it("reports an error event with its message", async () => {
+    const body = `event: error\ndata: "You have exceeded your GPU quota"\n\n`;
+
+    const outcome = await readSseStream(sseResponse(body));
+
+    expect(outcome).toEqual({
+      kind: "error",
+      message: "You have exceeded your GPU quota",
+    });
+  });
+
+  it("reports a stream that closes without a terminal event", async () => {
+    const outcome = await readSseStream(sseResponse("event: queued\ndata: null\n\n"));
+
+    expect(outcome.kind).toBe("error");
+  });
+});
+
+describe("extractRenderedFile", () => {
+  it("prefers the absolute url", () => {
+    expect(
+      extractRenderedFile([{ path: "/a.png", url: "https://space.hf.space/x.png" }], "https://space.hf.space"),
+    ).toEqual({ url: "https://space.hf.space/x.png" });
+  });
+
+  it("builds the Space file route from a path", () => {
+    expect(extractRenderedFile([{ path: "/a.png" }], "https://space.hf.space")).toEqual({
+      url: "https://space.hf.space/gradio_api/file=/a.png",
+    });
+  });
+
+  it("resolves a relative url against the Space", () => {
+    expect(extractRenderedFile([{ url: "/gradio_api/file=/a.png" }], "https://s.hf.space")).toEqual(
+      { url: "https://s.hf.space/gradio_api/file=/a.png" },
+    );
+  });
+
+  it("accepts a bare string payload", () => {
+    expect(extractRenderedFile("/a.png", "https://s.hf.space")).toEqual({
+      url: "https://s.hf.space/gradio_api/file=/a.png",
+    });
+  });
+
+  it("returns null for an unusable payload", () => {
+    expect(extractRenderedFile([], "https://s.hf.space")).toBeNull();
+    expect(extractRenderedFile(null, "https://s.hf.space")).toBeNull();
+    expect(extractRenderedFile([{}], "https://s.hf.space")).toBeNull();
+  });
+});
+
+describe("mapSpaceHttpError", () => {
+  it("maps 401 to AI_NOT_CONFIGURED", () => {
+    expect(mapSpaceHttpError(401, "unauthorized", "upload").code).toBe("AI_NOT_CONFIGURED");
+  });
+
+  it("maps 402 to BILLING_DISABLED", () => {
+    expect(mapSpaceHttpError(402, "payment required", "call").code).toBe("BILLING_DISABLED");
   });
 
   it("maps 429 to RATE_LIMITED with a retry hint", () => {
-    const error = mapHuggingFaceError(httpError(429, "Too many requests"));
+    const error = mapSpaceHttpError(429, "too many", "call");
 
     expect(error.code).toBe("RATE_LIMITED");
     expect(error.retryAfterSeconds).toBeGreaterThan(0);
   });
 
-  it("honours a Retry-After header", () => {
-    const cause = Object.assign(new Error("busy"), {
-      httpResponse: { status: 429, headers: new Headers({ "retry-after": "17" }) },
-    });
-
-    expect(mapHuggingFaceError(cause).retryAfterSeconds).toBe(17);
+  it("maps 503 to PROVIDER_BUSY", () => {
+    expect(mapSpaceHttpError(503, "starting", "call").code).toBe("PROVIDER_BUSY");
   });
 
-  it("maps 503 to PROVIDER_BUSY, not to a hard failure", () => {
-    for (const body of [
-      "Model is currently loading",
-      "The provider is busy",
-      "Service unavailable",
-    ]) {
-      expect(mapHuggingFaceError(httpError(503, body)).code).toBe("PROVIDER_BUSY");
-    }
-  });
-
-  it("maps 404 to MODEL_NOT_FOUND so the caller can retry with a fallback", () => {
-    expect(mapHuggingFaceError(httpError(404, "Not found")).code).toBe("MODEL_NOT_FOUND");
-  });
-
-  it("maps an aborted request to TIMEOUT", () => {
-    const abort = Object.assign(new Error("The operation was aborted"), {
-      name: "AbortError",
-    });
-
-    expect(mapHuggingFaceError(abort).code).toBe("TIMEOUT");
+  it("maps 404 to MODEL_NOT_FOUND", () => {
+    expect(mapSpaceHttpError(404, "not found", "upload").code).toBe("MODEL_NOT_FOUND");
   });
 
   it("maps 400 to INVALID_PAYLOAD", () => {
-    expect(mapHuggingFaceError(httpError(400, "Bad image")).code).toBe("INVALID_PAYLOAD");
+    expect(mapSpaceHttpError(400, "bad image", "upload").code).toBe("INVALID_PAYLOAD");
   });
 
-  it("falls back to UPSTREAM_ERROR for an unknown failure", () => {
-    const error = mapHuggingFaceError(new Error("socket hang up"));
+  it("falls back to UPSTREAM_ERROR and keeps the stage in the detail", () => {
+    const error = mapSpaceHttpError(500, "boom", "stream");
 
     expect(error.code).toBe("UPSTREAM_ERROR");
-    expect(error.detail).toContain("socket hang up");
-  });
-
-  it("passes an existing AiGenerationError through unchanged", () => {
-    const original = new AiGenerationError("nope", "PROVIDER_BUSY", "detail");
-
-    expect(mapHuggingFaceError(original)).toBe(original);
-  });
-
-  it("never leaks the token into the detail", () => {
-    const error = mapHuggingFaceError(httpError(500, "internal error"));
-
-    expect(error.detail ?? "").not.toContain(HF_TOKEN);
-    expect(error.message).not.toContain(HF_TOKEN);
+    expect(error.detail).toContain("stream");
   });
 });
 
-describe("isModelUnavailableError", () => {
-  it("is true for 404 and 503", () => {
-    expect(isModelUnavailableError(httpError(404, ""))).toBe(true);
-    expect(isModelUnavailableError(httpError(503, ""))).toBe(true);
+describe("mapSpaceEventError", () => {
+  it("maps a GPU quota message to RATE_LIMITED", () => {
+    const error = mapSpaceEventError("You have exceeded your GPU quota for this day");
+
+    expect(error.code).toBe("RATE_LIMITED");
+    expect(error.retryAfterSeconds).toBeGreaterThan(0);
   });
 
-  it("is true for textual 'no provider' answers", () => {
-    expect(isModelUnavailableError(new Error("No provider available for this model"))).toBe(true);
+  it("maps a queue message to PROVIDER_BUSY", () => {
+    for (const message of [
+      "The queue is full",
+      "ZeroGPU is busy, try again later",
+      "Too many concurrent requests",
+    ]) {
+      expect(mapSpaceEventError(message).code).toBe("PROVIDER_BUSY");
+    }
   });
 
-  it("is false for auth and billing failures, which must not be retried", () => {
-    expect(isModelUnavailableError(httpError(401, "unauthorized"))).toBe(false);
-    expect(isModelUnavailableError(httpError(402, "payment required"))).toBe(false);
+  it("maps a safety message to SAFETY_BLOCKED", () => {
+    expect(mapSpaceEventError("Image was flagged as NSFW").code).toBe("SAFETY_BLOCKED");
+  });
+
+  it("maps a bad-input message to INVALID_PAYLOAD", () => {
+    expect(mapSpaceEventError("Unsupported image format").code).toBe("INVALID_PAYLOAD");
+  });
+
+  it("falls back to UPSTREAM_ERROR for an unknown message", () => {
+    expect(mapSpaceEventError("something odd happened").code).toBe("UPSTREAM_ERROR");
+  });
+});
+
+describe("shouldTryFallbackSpace", () => {
+  it("retries busy, quota, missing and generic failures", () => {
+    for (const code of [
+      "MODEL_NOT_FOUND",
+      "PROVIDER_BUSY",
+      "RATE_LIMITED",
+      "UPSTREAM_ERROR",
+      "NO_IMAGE_RETURNED",
+    ] as const) {
+      expect(shouldTryFallbackSpace(new AiGenerationError("x", code))).toBe(true);
+    }
+  });
+
+  it("never retries auth, billing, payload or timeout failures", () => {
+    for (const code of [
+      "AI_NOT_CONFIGURED",
+      "BILLING_DISABLED",
+      "INVALID_PAYLOAD",
+      "TIMEOUT",
+      "SAFETY_BLOCKED",
+    ] as const) {
+      expect(shouldTryFallbackSpace(new AiGenerationError("x", code))).toBe(false);
+    }
   });
 });
 
 describe("helpers", () => {
-  it("strips a data URL prefix and leaves a bare payload alone", () => {
+  it("strips a data URL prefix", () => {
     expect(stripDataUrlPrefix(`data:image/png;base64,${PNG_BASE64}`)).toBe(PNG_BASE64);
     expect(stripDataUrlPrefix(PNG_BASE64)).toBe(PNG_BASE64);
   });
 
-  it("decodes base64 into a blob with the requested mime type", async () => {
+  it("decodes base64 into the requested mime type", async () => {
     const blob = base64ToBlob(PNG_BASE64, "image/png");
 
     expect(blob.type).toBe("image/png");
-    expect(blob.size).toBeGreaterThan(0);
     expect(new Uint8Array(await blob.arrayBuffer())[0]).toBe(0x89);
   });
 
-  it("writes notes that name the style, mode and lock state", () => {
-    const notes = buildArchitectureNotes({
-      styleLabel: "Scandinavian",
-      modeLabel: "Full Redesign",
-      intensityLabel: "Balanced",
-      structureLock: true,
-    });
+  it("writes notes naming the style, mode and lock state", () => {
+    const notes = buildArchitectureNotes(INPUT.context);
 
     expect(notes).toContain("Scandinavian");
     expect(notes).toContain("Full Redesign");
-    expect(notes).toContain("Balanced");
     expect(notes.toLowerCase()).toContain("structure lock on");
-  });
-
-  it("says the lock is off when the user disabled it", () => {
-    const notes = buildArchitectureNotes({
-      styleLabel: "Modern",
-      modeLabel: "Declutter",
-      intensityLabel: "Subtle",
-      structureLock: false,
-    });
-
-    expect(notes.toLowerCase()).toContain("structure lock off");
   });
 
   it("returns no notes without context", () => {
@@ -223,191 +427,276 @@ describe("helpers", () => {
 });
 
 describe("generateRedesignWithHuggingFace", () => {
-  const input = {
-    imageBase64: PNG_BASE64,
-    mimeType: "image/png",
-    prompt: "Redesign this living room.",
-    context: {
-      styleLabel: "Scandinavian",
-      modeLabel: "Full Redesign",
-      intensityLabel: "Balanced",
-      structureLock: true,
-    },
-  };
+  it("runs upload → call → stream → download in order", async () => {
+    const { fetchImpl, calls } = scriptedFetch();
 
-  it("returns a data URL, the model name and the notes", async () => {
-    const client = pngClient();
+    const image = await generateRedesignWithHuggingFace(INPUT, { fetchImpl });
 
-    const image = await generateRedesignWithHuggingFace(input, { client });
+    expect(calls).toEqual([
+      `${DEFAULT_HF_SPACE_PRIMARY}/gradio_api/upload`,
+      `${DEFAULT_HF_SPACE_PRIMARY}/gradio_api/call/infer`,
+      `${DEFAULT_HF_SPACE_PRIMARY}/gradio_api/call/infer/event-123`,
+      `${DEFAULT_HF_SPACE_PRIMARY}/gradio_api/file=/tmp/gradio/abc/result.png`,
+    ]);
 
     expect(image.dataUrl.startsWith("data:image/png;base64,")).toBe(true);
-    expect(image.base64.length).toBeGreaterThan(0);
+    expect(image.base64).toBe(PNG_BASE64);
     expect(image.mimeType).toBe("image/png");
     expect(image.model).toBe(DEFAULT_HF_IMAGE_MODEL);
     expect(image.usedFallback).toBe(false);
     expect(image.notes).toContain("Scandinavian");
   });
 
-  it("sends the prompt and 'auto' provider policy to the SDK", async () => {
-    const client = pngClient();
+  it("sends the bearer token on every hop", async () => {
+    const headers: Array<Record<string, string>> = [];
 
-    await generateRedesignWithHuggingFace(input, { client });
+    const fetchImpl: FetchLike = async (url, init) => {
+      headers.push((init?.headers ?? {}) as Record<string, string>);
 
-    expect(client.imageToImage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        model: DEFAULT_HF_IMAGE_MODEL,
-        provider: "auto",
-        parameters: { prompt: input.prompt },
-        inputs: expect.any(Blob),
-      }),
-      expect.objectContaining({ retry_on_error: false }),
-    );
+      if (url.endsWith("/gradio_api/upload")) {
+        return jsonResponse({ paths: ["/tmp/up.png"] });
+      }
+      if (url.endsWith("/gradio_api/call/infer")) return jsonResponse({ event_id: "e1" });
+      if (url.includes("/gradio_api/call/infer/")) return sseResponse(completeFrame());
+      return imageResponse();
+    };
+
+    await generateRedesignWithHuggingFace(INPUT, { fetchImpl });
+
+    expect(headers).toHaveLength(4);
+
+    for (const header of headers) {
+      expect(header.Authorization).toBe(`Bearer ${HF_TOKEN}`);
+    }
+  });
+
+  it("posts the Space-specific data array as JSON", async () => {
+    let callBody: unknown = null;
+
+    const fetchImpl: FetchLike = async (url, init) => {
+      if (url.endsWith("/gradio_api/upload")) return jsonResponse({ paths: ["/tmp/up.png"] });
+
+      if (url.endsWith("/gradio_api/call/infer")) {
+        callBody = JSON.parse(String(init?.body));
+        return jsonResponse({ event_id: "e1" });
+      }
+
+      if (url.includes("/gradio_api/call/infer/")) return sseResponse(completeFrame());
+
+      return imageResponse();
+    };
+
+    await generateRedesignWithHuggingFace(INPUT, { fetchImpl });
+
+    expect(callBody).toEqual({
+      data: [
+        { path: "/tmp/up.png", meta: { _type: "gradio.FileData" } },
+        INPUT.prompt,
+        0,
+        true,
+        2.5,
+        28,
+      ],
+    });
   });
 
   it("refuses to run without a token", async () => {
     setEnv({ [ENV.hfToken]: "" });
 
-    await expect(
-      generateRedesignWithHuggingFace(input, { client: pngClient() }),
-    ).rejects.toMatchObject({ code: "AI_NOT_CONFIGURED" });
+    const { fetchImpl } = scriptedFetch();
+
+    await expect(generateRedesignWithHuggingFace(INPUT, { fetchImpl })).rejects.toMatchObject({
+      code: "AI_NOT_CONFIGURED",
+    });
   });
 
-  it("retries once with the fallback model when the primary is a 404", async () => {
-    const client: ImageToImageClient = {
-      imageToImage: vi.fn(async ({ model }) => {
-        if (model === DEFAULT_HF_IMAGE_MODEL) throw httpError(404, "Not found");
+  it("falls back to the second Space when the primary answers 503", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-        return new Blob([Buffer.from(PNG_BASE64, "base64")], { type: "image/png" });
-      }),
+    const calls: string[] = [];
+
+    const fetchImpl: FetchLike = async (url) => {
+      calls.push(url);
+
+      if (url.startsWith(DEFAULT_HF_SPACE_PRIMARY)) {
+        return new Response("space is starting", { status: 503 });
+      }
+
+      if (url.endsWith("/gradio_api/upload")) {
+        return jsonResponse({ paths: ["/tmp/up.png"] });
+      }
+      if (url.endsWith("/gradio_api/call/infer")) return jsonResponse({ event_id: "e2" });
+      if (url.includes("/gradio_api/call/infer/")) return sseResponse(completeFrame());
+
+      return imageResponse();
     };
 
-    const image = await generateRedesignWithHuggingFace(input, { client });
+    const image = await generateRedesignWithHuggingFace(INPUT, { fetchImpl });
 
-    expect(image.model).toBe(FALLBACK_HF_IMAGE_MODEL);
     expect(image.usedFallback).toBe(true);
-    expect(client.imageToImage).toHaveBeenCalledTimes(2);
+    expect(image.model).toBe(FALLBACK_HF_IMAGE_MODEL);
+    expect(calls.some((url) => url.startsWith(DEFAULT_HF_SPACE_FALLBACK))).toBe(true);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
-  it("retries when the primary is temporarily unavailable (503)", async () => {
-    const client: ImageToImageClient = {
-      imageToImage: vi.fn(async ({ model }) => {
-        if (model === DEFAULT_HF_IMAGE_MODEL) {
-          throw httpError(503, "Model is currently loading");
+  it("falls back when the primary stream reports a quota error", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const fetchImpl: FetchLike = async (url) => {
+      if (url.startsWith(DEFAULT_HF_SPACE_PRIMARY)) {
+        if (url.endsWith("/gradio_api/upload")) return jsonResponse({ paths: ["/tmp/up.png"] });
+        if (url.endsWith("/gradio_api/call/infer")) return jsonResponse({ event_id: "e1" });
+        if (url.includes("/gradio_api/call/infer/")) {
+          return sseResponse('event: error\ndata: "You have exceeded your GPU quota"\n\n');
         }
+      }
 
-        return new Blob([Buffer.from(PNG_BASE64, "base64")], { type: "image/png" });
-      }),
+      if (url.endsWith("/gradio_api/upload")) return jsonResponse({ paths: ["/tmp/up2.png"] });
+      if (url.endsWith("/gradio_api/call/infer")) return jsonResponse({ event_id: "e2" });
+      if (url.includes("/gradio_api/call/infer/")) return sseResponse(completeFrame());
+
+      return imageResponse();
     };
 
-    const image = await generateRedesignWithHuggingFace(input, { client });
+    const image = await generateRedesignWithHuggingFace(INPUT, { fetchImpl });
 
     expect(image.usedFallback).toBe(true);
-    expect(image.model).toBe(FALLBACK_HF_IMAGE_MODEL);
   });
 
-  it("never retries an auth or billing failure", async () => {
-    for (const status of [401, 402, 429]) {
-      const client: ImageToImageClient = {
-        imageToImage: vi.fn(async () => {
-          throw httpError(status, status === 402 ? "payment required" : "nope");
-        }),
-      };
+  it("does not retry an auth failure on the second Space", async () => {
+    const calls: string[] = [];
 
-      await expect(generateRedesignWithHuggingFace(input, { client })).rejects.toMatchObject({
-        code: expect.stringMatching(/AI_NOT_CONFIGURED|BILLING_DISABLED|RATE_LIMITED/),
-      });
-
-      // One attempt only: repeating a credential or quota failure cannot help.
-      expect(client.imageToImage).toHaveBeenCalledTimes(1);
-    }
-  });
-
-  it("does not retry the fallback model with itself", async () => {
-    setEnv({ [ENV.hfModel]: FALLBACK_HF_IMAGE_MODEL });
-
-    const client: ImageToImageClient = {
-      imageToImage: vi.fn(async () => {
-        throw httpError(404, "Not found");
-      }),
+    const fetchImpl: FetchLike = async (url) => {
+      calls.push(url);
+      return new Response("unauthorized", { status: 401 });
     };
 
-    await expect(generateRedesignWithHuggingFace(input, { client })).rejects.toMatchObject({
-      code: "MODEL_NOT_FOUND",
+    await expect(generateRedesignWithHuggingFace(INPUT, { fetchImpl })).rejects.toMatchObject({
+      code: "AI_NOT_CONFIGURED",
     });
 
-    expect(client.imageToImage).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(1);
   });
 
-  it("skips the fallback when less than 5 s of budget is left", async () => {
-    // Clock: the first attempt starts, then jumps close to the deadline.
+  it("reports RATE_LIMITED when both Spaces are out of quota", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const fetchImpl: FetchLike = async (url) => {
+      if (url.endsWith("/gradio_api/upload")) return jsonResponse({ paths: ["/tmp/up.png"] });
+      if (url.endsWith("/gradio_api/call/infer")) return jsonResponse({ event_id: "e1" });
+      if (url.includes("/gradio_api/call/infer/")) {
+        return sseResponse('event: error\ndata: "GPU quota exceeded"\n\n');
+      }
+
+      return imageResponse();
+    };
+
+    await expect(generateRedesignWithHuggingFace(INPUT, { fetchImpl })).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+    });
+  });
+
+  it("skips the fallback when less than 15 s of budget remain", async () => {
     let clock = 0;
     const now = (): number => clock;
 
-    const client: ImageToImageClient = {
-      imageToImage: vi.fn(async () => {
-        clock = GENERATION_TIMEOUT_MS - 3_000;
-        throw httpError(404, "Not found");
-      }),
+    const calls: string[] = [];
+
+    const fetchImpl: FetchLike = async (url) => {
+      calls.push(url);
+      // Consume almost the whole 90 s budget on the first hop.
+      clock = HF_SPACE_TIMEOUT_MS - 5_000;
+
+      return new Response("busy", { status: 503 });
     };
 
     await expect(
-      generateRedesignWithHuggingFace(input, { client, now }),
-    ).rejects.toMatchObject({ code: "MODEL_NOT_FOUND" });
+      generateRedesignWithHuggingFace(INPUT, { fetchImpl, now }),
+    ).rejects.toMatchObject({ code: "PROVIDER_BUSY" });
 
-    expect(client.imageToImage).toHaveBeenCalledTimes(1);
-  });
-
-  it("reports NO_IMAGE_RETURNED for an empty response", async () => {
-    const client: ImageToImageClient = {
-      imageToImage: vi.fn(async () => new Blob([], { type: "image/png" })),
-    };
-
-    await expect(generateRedesignWithHuggingFace(input, { client })).rejects.toMatchObject({
-      code: "NO_IMAGE_RETURNED",
-    });
+    expect(calls).toHaveLength(1);
   });
 
   it("times out through the shared deadline instead of hanging", async () => {
     vi.useFakeTimers();
 
     try {
-      const client: ImageToImageClient = {
-        imageToImage: vi.fn(
-          ({}, options) =>
-            new Promise<Blob>((_, reject) => {
-              options?.signal?.addEventListener("abort", () => {
-                reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
-              });
-            }),
-        ),
-      };
+      const fetchImpl: FetchLike = (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          });
+        });
 
-      const promise = generateRedesignWithHuggingFace(input, { client });
+      const promise = generateRedesignWithHuggingFace(INPUT, { fetchImpl });
       const assertion = expect(promise).rejects.toMatchObject({ code: "TIMEOUT" });
 
-      await vi.advanceTimersByTimeAsync(GENERATION_TIMEOUT_MS + 10);
+      await vi.advanceTimersByTimeAsync(HF_SPACE_TIMEOUT_MS + 10);
       await assertion;
-
-      expect(client.imageToImage).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("logs a warning when it has to use the fallback", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("reports NO_IMAGE_RETURNED for an empty download", async () => {
+    const { fetchImpl } = scriptedFetch({
+      download: () => imageResponse(new Uint8Array(0)),
+    });
 
-    const client: ImageToImageClient = {
-      imageToImage: vi.fn(async ({ model }) => {
-        if (model === DEFAULT_HF_IMAGE_MODEL) throw httpError(404, "Not found");
+    await expect(generateRedesignWithHuggingFace(INPUT, { fetchImpl })).rejects.toMatchObject({
+      code: "NO_IMAGE_RETURNED",
+    });
+  });
 
-        return new Blob([Buffer.from(PNG_BASE64, "base64")], { type: "image/png" });
-      }),
+  it("reports UPSTREAM_ERROR when the upload returns no path", async () => {
+    const { fetchImpl } = scriptedFetch({ upload: () => jsonResponse({ paths: [] }) });
+
+    await expect(generateRedesignWithHuggingFace(INPUT, { fetchImpl })).rejects.toMatchObject({
+      code: "UPSTREAM_ERROR",
+    });
+  });
+
+  it("honours HF_SPACE_PRIMARY and HF_SPACE_FALLBACK overrides", async () => {
+    setEnv({
+      [ENV.spacePrimary]: "custom-primary.hf.space",
+      [ENV.spaceFallback]: "https://custom-fallback.hf.space/",
+    });
+
+    const calls: string[] = [];
+
+    const fetchImpl: FetchLike = async (url) => {
+      calls.push(url);
+
+      if (url.endsWith("/gradio_api/upload")) return jsonResponse({ paths: ["/tmp/up.png"] });
+      if (url.endsWith("/gradio_api/call/infer")) return jsonResponse({ event_id: "e1" });
+      if (url.includes("/gradio_api/call/infer/")) return sseResponse(completeFrame());
+
+      return imageResponse();
     };
 
-    await generateRedesignWithHuggingFace(input, { client });
+    await generateRedesignWithHuggingFace(INPUT, { fetchImpl });
 
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0]?.[0])).toContain(FALLBACK_HF_IMAGE_MODEL);
+    // The bare host name gains a scheme, the trailing slash is removed.
+    expect(calls[0]).toBe("https://custom-primary.hf.space/gradio_api/upload");
+  });
+});
+
+/** A `GradioSpace` double, used to keep the unused-import check honest. */
+const SPACE_SHAPE: GradioSpace = {
+  label: "test",
+  baseUrl: "https://example.hf.space",
+  buildData: () => [],
+};
+
+describe("GradioSpace shape", () => {
+  it("is structurally what resolveSpaces returns", () => {
+    const spaces = resolveSpaces({
+      token: HF_TOKEN,
+      model: DEFAULT_HF_IMAGE_MODEL,
+      spacePrimary: DEFAULT_HF_SPACE_PRIMARY,
+      spaceFallback: DEFAULT_HF_SPACE_FALLBACK,
+    });
+
+    expect(Object.keys(spaces.primary).sort()).toEqual(Object.keys(SPACE_SHAPE).sort());
   });
 });

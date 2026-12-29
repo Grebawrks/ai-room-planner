@@ -10,10 +10,14 @@ import {
 /**
  * Server-only AI configuration.
  *
- * Phase 4 shipped a single Gemini provider. Phase 5C adds a second, free one:
- * Hugging Face image-to-image inference, which needs no billing account. Both
- * stay available and are selected by `AI_PROVIDER`, so a missing Hugging Face
- * token never breaks an existing Gemini setup.
+ * Phase 4 shipped a single Gemini provider. Phase 5C added a second, free one:
+ * Hugging Face image-to-image inference. Phase 5D moved that provider off the
+ * paid Inference Providers router and onto public ZeroGPU Gradio Spaces, because
+ * the router answers HTTP 402 without a card while the Spaces render for free
+ * with nothing but an access token.
+ *
+ * Both providers stay available and are selected by `AI_PROVIDER`, so a missing
+ * Hugging Face token never breaks an existing Gemini setup.
  *
  * Two things make the Gemini half more than a `process.env` wrapper:
  *
@@ -37,16 +41,45 @@ export const DEFAULT_IMAGE_MODEL = "gemini-3.1-flash-image";
 export const FALLBACK_IMAGE_MODEL = "gemini-2.5-flash-image";
 
 /**
- * Open-weight image-editing model used through Hugging Face Inference Providers.
+ * Display label for the free Space that renders the redesign.
  *
- * It is an instruction-driven *image editor*: it takes the room photo plus a
- * prompt and returns an edited version of that same photo, which is exactly the
- * shape of a redesign request.
+ * Phase 5D moved Hugging Face onto public ZeroGPU Gradio Spaces, so the model is
+ * chosen by the Space rather than by a router model id. This label is what the
+ * status pill shows; `HF_IMAGE_MODEL` can override it for display only.
  */
-export const DEFAULT_HF_IMAGE_MODEL = "black-forest-labs/FLUX.1-Kontext-dev";
+export const DEFAULT_HF_IMAGE_MODEL = "black-forest-labs/FLUX.1-Kontext-Dev";
 
-/** Second open-weight editor, tried once when the primary is unavailable. */
+/** Display label for the fallback Space. */
 export const FALLBACK_HF_IMAGE_MODEL = "Qwen/Qwen-Image-Edit";
+
+/**
+ * Primary free ZeroGPU Space, confirmed live.
+ *
+ * Both Spaces are instruction-driven image *editors*: they take the room photo
+ * plus a prompt and return an edited version of that same photo, which is
+ * exactly the shape of a redesign request.
+ */
+export const DEFAULT_HF_SPACE_PRIMARY =
+  "https://black-forest-labs-flux-1-kontext-dev.hf.space";
+
+/** Fallback free ZeroGPU Space, confirmed live. */
+export const DEFAULT_HF_SPACE_FALLBACK = "https://qwen-qwen-image-edit.hf.space";
+
+/**
+ * Budget for one Space render, including a possible fallback Space.
+ *
+ * 90 s rather than the Gemini 60 s: a ZeroGPU Space queues the request until a
+ * physical GPU is free, so the first token can legitimately take a minute.
+ */
+export const HF_SPACE_TIMEOUT_MS = 90_000;
+
+/**
+ * A fallback Space is only attempted while this much budget remains.
+ *
+ * Below it, the second render would be cut off by the deadline anyway, so a
+ * half-finished retry would only add latency to a request that already failed.
+ */
+export const HF_SPACE_FALLBACK_MIN_REMAINING_MS = 15_000;
 
 /**
  * Old Gemini model ids mapped to their replacement.
@@ -75,8 +108,12 @@ export interface GeminiConfig {
 export interface HuggingFaceConfig {
   /** User access token from https://huggingface.co/settings/tokens. */
   token: string;
-  /** Configured image-to-image model. */
+  /** Display label for the active Space (shown in the status pill). */
   model: string;
+  /** Primary ZeroGPU Space base URL, without a trailing slash. */
+  spacePrimary: string;
+  /** Fallback ZeroGPU Space base URL, without a trailing slash. */
+  spaceFallback: string;
 }
 
 /**
@@ -106,11 +143,28 @@ export function normaliseModelName(raw: string | undefined): string {
   return LEGACY_MODEL_ALIASES[value] ?? value;
 }
 
-/** Resolve the Hugging Face model id, falling back to the default editor. */
+/** Resolve the Hugging Face display label, falling back to the primary Space. */
 export function normaliseHuggingFaceModel(raw: string | undefined): string {
   const value = typeof raw === "string" ? raw.trim() : "";
 
   return value.length === 0 ? DEFAULT_HF_IMAGE_MODEL : value;
+}
+
+/**
+ * Normalise a Space URL typed into `.env.local`.
+ *
+ * Accepts `black-forest-labs-flux-1-kontext-dev.hf.space` without a scheme too,
+ * because that is what the Space page shows in its "Embed this Space" box. A
+ * trailing slash is removed so path concatenation stays predictable.
+ */
+export function normaliseSpaceUrl(raw: string | undefined, fallback: string): string {
+  const value = typeof raw === "string" ? raw.trim() : "";
+
+  if (value.length === 0) return fallback;
+
+  const withScheme = /^https?:\/\//i.test(value) ? value : `https://${value}`;
+
+  return withScheme.replace(/\/+$/, "");
 }
 
 /**
@@ -168,8 +222,10 @@ function isUsableHuggingFaceToken(token: string): boolean {
 /**
  * Read and validate the Hugging Face environment.
  *
- * The default free tier is enough to generate images, so a token alone switches
- * `auto` mode over to Hugging Face without touching any Gemini setting.
+ * A token alone switches `auto` mode over to Hugging Face without touching any
+ * Gemini setting. The Spaces themselves need no credential for a public Space;
+ * the token is sent so ZeroGPU can attribute the quota to the account instead of
+ * the anonymous pool.
  */
 export function getHuggingFaceConfig(): HuggingFaceConfig | null {
   const rawToken = process.env.HF_TOKEN;
@@ -183,6 +239,11 @@ export function getHuggingFaceConfig(): HuggingFaceConfig | null {
   return {
     token,
     model: normaliseHuggingFaceModel(process.env.HF_IMAGE_MODEL),
+    spacePrimary: normaliseSpaceUrl(process.env.HF_SPACE_PRIMARY, DEFAULT_HF_SPACE_PRIMARY),
+    spaceFallback: normaliseSpaceUrl(
+      process.env.HF_SPACE_FALLBACK,
+      DEFAULT_HF_SPACE_FALLBACK,
+    ),
   };
 }
 
@@ -219,6 +280,9 @@ export function resolveProviderPreference(
  * free and needs no card. Otherwise it keeps the Gemini behaviour from Phase 4.
  * An explicit `AI_PROVIDER` always wins, even when that provider is not
  * configured: silently switching would hide a misconfiguration.
+ *
+ * The Hugging Face branch reports the *Space* rather than a router model id,
+ * because since Phase 5D the render happens on a public ZeroGPU Gradio Space.
  */
 export function resolveActiveProvider(): ActiveAiProvider {
   const preference = resolveProviderPreference();

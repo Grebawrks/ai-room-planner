@@ -1,309 +1,142 @@
 import "server-only";
 
-import { InferenceClient } from "@huggingface/inference";
+import { setDefaultResultOrder } from "node:dns";
+import * as tls from "node:tls";
 
 import { AiGenerationError } from "./aiError";
 import {
+  DEFAULT_HF_IMAGE_MODEL,
+  DEFAULT_HF_SPACE_FALLBACK,
+  DEFAULT_HF_SPACE_PRIMARY,
   FALLBACK_HF_IMAGE_MODEL,
-  GENERATION_TIMEOUT_MS,
+  HF_SPACE_FALLBACK_MIN_REMAINING_MS,
+  HF_SPACE_TIMEOUT_MS,
   getHuggingFaceConfig,
   type HuggingFaceConfig,
 } from "./config";
 import type { GenerateRedesignInput, GeneratedImage, ImageEditContext } from "./generatedImage";
 
 /**
- * Hugging Face image-to-image provider.
+ * Hugging Face provider — free ZeroGPU Gradio Spaces.
  *
- * ## Why this provider exists
+ * ## Why it no longer uses `@huggingface/inference`
  *
- * The Gemini path costs money per image. Hugging Face Inference Providers expose
- * open-weight *image-editing* models (FLUX.1 Kontext, Qwen-Image-Edit) on a free
- * tier that needs no card and no billing account, so the Studio keeps working
- * for anyone with just an access token.
+ * Phase 5C called the Inference Providers router. That router routes these two
+ * editors to `fal-ai`, which answers **HTTP 402** unless the account has a card
+ * on file — the exact blocker this feature exists to avoid. The public ZeroGPU
+ * Gradio Spaces run the same weights for free with nothing but an access token,
+ * so Phase 5D talks to the Spaces' own HTTP API instead.
  *
- * ## How an edit works
+ * ## The three-step Space protocol
  *
- * Both models are instruction-driven editors: they take one source photo plus a
- * text instruction and return a new photo that reuses the source geometry. That
- * is exactly the contract the Studio needs, because the "after" image has to
- * show the *same* room. The prompt therefore leans on the structure lock instead
- * of trying to describe a room from scratch.
+ * 1. `POST {space}/gradio_api/upload` — multipart upload of the room photo;
+ *    the response carries the server-side path of the stored file.
+ * 2. `POST {space}/gradio_api/call/infer` — the actual inference request; it
+ *    returns an `event_id` immediately, because a ZeroGPU render can queue.
+ * 3. `GET  {space}/gradio_api/call/infer/{event_id}` — a Server-Sent Events
+ *    stream that ends with `event: complete` (the generated file) or
+ *    `event: error` (quota, queue, safety).
+ *
+ * The generated image is then downloaded from the Space with the same bearer
+ * token and returned as a `data:` URL.
  *
  * ## Failure policy
  *
- * A fallback model is tried **only** when the primary one is missing or
- * temporarily unavailable (404 / 503 / "unavailable") and at least five seconds
- * of the shared deadline remain. Auth, billing, quota and timeout failures are
- * never retried: repeating them cannot succeed and would only burn the budget.
- *
- * The whole call — primary attempt plus possible fallback — shares one deadline
- * of `GENERATION_TIMEOUT_MS`, so the endpoint can never hang past 60 s.
+ * A ZeroGPU Space can be busy, out of GPU quota for the day, or asleep. Only the
+ * *primary* Space is retried — once — with the fallback Space, and only while at
+ * least 15 s of the 90 s budget remain. Auth and payload errors are never
+ * retried: they fail identically on the second Space.
  */
 
-/** Minimal client surface, so tests can inject a fake without a network call. */
-export interface ImageToImageClient {
-  imageToImage: (
-    args: {
-      model: string;
-      inputs: Blob;
-      provider: "auto";
-      parameters: { prompt: string };
-    },
-    options?: { signal?: AbortSignal; retry_on_error?: boolean },
-  ) => Promise<Blob>;
+/*
+ * Windows + Node 26 + an `hf.space` hostname resets the connection during the
+ * TLS handshake: the resolver hands back an IPv6 address that the Space edge
+ * refuses, and Node's default TLS cap negotiates a version the edge drops.
+ *
+ * Both are fixed at module scope, before any request leaves this file, so the
+ * behaviour is identical for `next dev`, `next build` and the tests, without
+ * asking the developer to set `NODE_OPTIONS` by hand.
+ */
+setDefaultResultOrder("ipv4first");
+
+/*
+ * `tls.DEFAULT_MAX_VERSION` is declared readonly by `@types/node` because
+ * changing it is unusual, but Node honours the assignment at runtime and it is
+ * the documented way to cap the negotiated version process-wide.
+ *
+ * The write is guarded for two reasons. Under Vitest the `node:tls` namespace is
+ * a frozen ES module namespace, so assigning throws; and in a runtime that
+ * already forbids the change we should still start and serve — the cap is a
+ * Windows-specific workaround, not a correctness requirement.
+ */
+try {
+  (tls as unknown as { DEFAULT_MAX_VERSION: string }).DEFAULT_MAX_VERSION = "TLSv1.2";
+} catch {
+  // Frozen namespace (test runner) or a runtime that rejects the cap: the
+  // ipv4first ordering above is the part that matters most, so continue.
 }
 
+/** Minimal `fetch` surface, so tests can inject a fake without a network call. */
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
 export interface HuggingFaceDeps {
-  /** Injected client; defaults to a real `InferenceClient`. */
-  client?: ImageToImageClient;
+  /** Injected fetch; defaults to the global one. */
+  fetchImpl?: FetchLike;
   /** Injected clock; defaults to `Date.now`. */
   now?: () => number;
 }
 
-/**
- * Read an HTTP status off an unknown SDK error.
- *
- * The `@huggingface/inference` error classes nest the response as
- * `httpResponse.status`; other transports put it on `status` or `code`, so all
- * four shapes are checked.
- */
-function statusOf(cause: unknown): number | undefined {
-  if (typeof cause !== "object" || cause === null) return undefined;
+/** One Gradio Space plus the exact `data` array its `/infer` endpoint expects. */
+export interface GradioSpace {
+  /** Label shown on the render card and in the status pill. */
+  label: string;
+  /** Base URL, without a trailing slash. */
+  baseUrl: string;
+  /** Build the ordered `data` array for `/gradio_api/call/infer`. */
+  buildData: (filePath: string, prompt: string) => unknown[];
+}
 
-  const record = cause as {
-    status?: unknown;
-    code?: unknown;
-    httpResponse?: { status?: unknown };
-    response?: { status?: unknown };
+/** Gradio's own file reference, as the Space expects it inside `data`. */
+function fileData(filePath: string): { path: string; meta: { _type: "gradio.FileData" } } {
+  return { path: filePath, meta: { _type: "gradio.FileData" } };
+}
+
+/**
+ * The two confirmed Spaces.
+ *
+ * Parameter lists were verified live against each Space, so they are data rather
+ * than something computed: an extra or missing positional argument silently
+ * changes what the Space renders.
+ */
+export function resolveSpaces(config: HuggingFaceConfig): { primary: GradioSpace; fallback: GradioSpace } {
+  return {
+    primary: {
+      label: config.model.length > 0 ? config.model : DEFAULT_HF_IMAGE_MODEL,
+      baseUrl: config.spacePrimary,
+      // [image, prompt, seed, randomize_seed, guidance_scale, steps]
+      buildData: (filePath, prompt) => [fileData(filePath), prompt, 0, true, 2.5, 28],
+    },
+    fallback: {
+      label: FALLBACK_HF_IMAGE_MODEL,
+      baseUrl: config.spaceFallback,
+      // [image, prompt, seed, randomize_seed, guidance_scale, steps, keep_aspect]
+      buildData: (filePath, prompt) => [fileData(filePath), prompt, 0, true, 4, 28, true],
+    },
   };
-
-  const candidates = [
-    record.httpResponse?.status,
-    record.response?.status,
-    record.status,
-    record.code,
-  ];
-
-  for (const candidate of candidates) {
-    if (typeof candidate === "number" && Number.isFinite(candidate)) return candidate;
-  }
-
-  return undefined;
 }
 
-/** Compose a readable provider detail string for logs and dev responses. */
-function detailOf(cause: unknown): string {
-  const status = statusOf(cause);
+/** Strip a `data:image/png;base64,` prefix if the caller included one. */
+export function stripDataUrlPrefix(value: string): string {
+  const commaIndex = value.indexOf(",");
 
-  const message =
-    cause instanceof Error
-      ? cause.message
-      : typeof cause === "object" && cause !== null && "message" in cause
-        ? String((cause as { message?: unknown }).message ?? "")
-        : String(cause ?? "");
+  if (value.startsWith("data:") && commaIndex !== -1) {
+    return value.slice(commaIndex + 1);
+  }
 
-  const body = readBodyHint(cause);
-  const head = status !== undefined ? `${status}: ${message}` : message;
-
-  return `${head}${body.length > 0 ? ` — ${body}` : ""}`.trim().slice(0, 600) || "unknown error";
+  return value;
 }
 
-/** Pull the provider's own error body text, when the SDK attached one. */
-function readBodyHint(cause: unknown): string {
-  if (typeof cause !== "object" || cause === null) return "";
-
-  const record = cause as { httpResponse?: { body?: unknown }; body?: unknown };
-  const body = record.httpResponse?.body ?? record.body;
-
-  if (typeof body === "string") return body.slice(0, 300);
-
-  if (typeof body === "object" && body !== null) {
-    try {
-      return JSON.stringify(body).slice(0, 300);
-    } catch {
-      return "";
-    }
-  }
-
-  return "";
-}
-
-/**
- * True when the failure means "this model is not usable right now".
- *
- * Used to decide *whether* a fallback model may be tried; the error code itself
- * is chosen separately in `mapHuggingFaceError`.
- */
-export function isModelUnavailableError(cause: unknown): boolean {
-  const status = statusOf(cause);
-
-  if (status === 404 || status === 503) return true;
-
-  const lower = `${cause instanceof Error ? cause.message : ""} ${readBodyHint(cause)}`
-    .toLowerCase();
-
-  return (
-    lower.includes("not found") ||
-    lower.includes("does not exist") ||
-    lower.includes("unavailable") ||
-    lower.includes("currently loading") ||
-    lower.includes("no provider") ||
-    lower.includes("model_not_found") ||
-    lower.includes("not supported")
-  );
-}
-
-/** True when the failure is an aborted request or a real timeout. */
-function isAbortError(cause: unknown): boolean {
-  if (typeof cause !== "object" || cause === null) return false;
-
-  const record = cause as { name?: unknown; code?: unknown };
-
-  return (
-    record.name === "AbortError" ||
-    record.name === "TimeoutError" ||
-    record.code === "ABORT_ERR" ||
-    record.code === "ETIMEDOUT"
-  );
-}
-
-/** Read a `Retry-After` hint when the provider supplies one. */
-function readRetryAfterSeconds(cause: unknown): number | undefined {
-  if (typeof cause !== "object" || cause === null) return undefined;
-
-  const record = cause as { httpResponse?: { headers?: unknown } };
-  const headers = record.httpResponse?.headers;
-
-  if (headers instanceof Headers) {
-    const raw = headers.get("retry-after");
-    if (!raw) return undefined;
-
-    const seconds = Number.parseInt(raw, 10);
-    return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
-  }
-
-  return undefined;
-}
-
-/**
- * Turn any Hugging Face / transport failure into a typed provider error.
- *
- * Exported so unit tests can pin the mapping without a network call, which is
- * the part of this module worth testing in isolation.
- *
- * The distinctions that matter for the user:
- *  - `BILLING_DISABLED` (402) is *not* `AI_NOT_CONFIGURED`: the token works, the
- *    account simply has no credits, so the advice is different.
- *  - 503 is `PROVIDER_BUSY`, not a hard failure: retrying later works.
- *  - 404 is `MODEL_NOT_FOUND`, which the caller turns into a fallback attempt.
- */
-export function mapHuggingFaceError(cause: unknown): AiGenerationError {
-  if (cause instanceof AiGenerationError) return cause;
-
-  const detail = detailOf(cause);
-  const status = statusOf(cause);
-  const lower = detail.toLowerCase();
-
-  if (isAbortError(cause)) {
-    return new AiGenerationError(
-      "The image model took too long to respond. Try again, or use a smaller photo.",
-      "TIMEOUT",
-      detail,
-      cause,
-    );
-  }
-
-  // 401: the token itself is wrong, so the server is effectively unconfigured.
-  if (
-    status === 401 ||
-    lower.includes("invalid token") ||
-    lower.includes("unauthorized") ||
-    lower.includes("authentication")
-  ) {
-    return new AiGenerationError(
-      "The Hugging Face token was rejected. Check HF_TOKEN in .env.local and that it has the Inference Providers permission.",
-      "AI_NOT_CONFIGURED",
-      detail,
-      cause,
-    );
-  }
-
-  // 402: the token is fine, the account has no credits. Never reported as
-  // AI_NOT_CONFIGURED, because the fix is different and the message would lie.
-  if (
-    status === 402 ||
-    lower.includes("insufficient credit") ||
-    lower.includes("payment required") ||
-    lower.includes("billing") ||
-    lower.includes("out of credits")
-  ) {
-    return new AiGenerationError(
-      "This Hugging Face account has no free inference credits left for this model. Wait for the monthly reset, pick another HF_IMAGE_MODEL, or set AI_PROVIDER=gemini.",
-      "BILLING_DISABLED",
-      detail,
-      cause,
-    );
-  }
-
-  if (
-    status === 429 ||
-    lower.includes("rate limit") ||
-    lower.includes("too many requests") ||
-    lower.includes("quota")
-  ) {
-    return new AiGenerationError(
-      "The free Hugging Face inference quota is momentarily used up. Wait a minute and try again.",
-      "RATE_LIMITED",
-      detail,
-      cause,
-      readRetryAfterSeconds(cause) ?? 60,
-    );
-  }
-
-  // Checked before the generic model-unavailable branch so a busy provider is
-  // reported as "try again", not as "the model does not exist".
-  if (
-    status === 503 ||
-    lower.includes("currently loading") ||
-    lower.includes("is busy") ||
-    lower.includes("overloaded")
-  ) {
-    return new AiGenerationError(
-      "The image model is busy or still loading on Hugging Face. Try again in a minute.",
-      "PROVIDER_BUSY",
-      detail,
-      cause,
-      readRetryAfterSeconds(cause) ?? 30,
-    );
-  }
-
-  if (status === 404 || isModelUnavailableError(cause)) {
-    return new AiGenerationError(
-      "The configured Hugging Face image model is not available.",
-      "MODEL_NOT_FOUND",
-      detail,
-      cause,
-    );
-  }
-
-  if (status === 400 || status === 422) {
-    return new AiGenerationError(
-      "The image model rejected the request. Try a smaller or clearer photo.",
-      "INVALID_PAYLOAD",
-      detail,
-      cause,
-    );
-  }
-
-  return new AiGenerationError(
-    "The Hugging Face request failed. Check the server log for the exact provider error.",
-    "UPSTREAM_ERROR",
-    detail,
-    cause,
-  );
-}
-
-/** Decode base64 into a `Blob` the SDK can upload as the source image. */
+/** Decode base64 into a `Blob` the Space can receive as an upload. */
 export function base64ToBlob(base64: string, mimeType: string): Blob {
   const bytes = Buffer.from(base64, "base64");
 
@@ -315,15 +148,16 @@ export function base64ToBlob(base64: string, mimeType: string): Blob {
   return new Blob([buffer], { type: mimeType });
 }
 
-/** Remove a `data:image/png;base64,` prefix if the caller included one. */
-export function stripDataUrlPrefix(value: string): string {
-  const commaIndex = value.indexOf(",");
-
-  if (value.startsWith("data:") && commaIndex !== -1) {
-    return value.slice(commaIndex + 1);
+/** Pick a file extension from the mime type, so Gradio stores a sane name. */
+function extensionFor(mimeType: string): string {
+  switch (mimeType) {
+    case "image/jpeg":
+      return "jpg";
+    case "image/webp":
+      return "webp";
+    default:
+      return "png";
   }
-
-  return value;
 }
 
 /**
@@ -340,76 +174,467 @@ export function buildArchitectureNotes(context: ImageEditContext | undefined): s
     ? "Structure lock on: walls, windows, doors, ceiling and camera angle preserved."
     : "Structure lock off: the model may reinterpret the room shell.";
 
-  return `${context.styleLabel} · ${context.modeLabel} · ${context.intensityLabel} intensity. ${lock} Edited from your photo by a free Hugging Face image-to-image model.`;
+  return `${context.styleLabel} · ${context.modeLabel} · ${context.intensityLabel} intensity. ${lock} Edited from your photo on a free Hugging Face ZeroGPU Space.`;
 }
 
-/** Accept a real Blob, or a raw binary body some providers return. */
-function toBlob(output: unknown): Blob | null {
-  if (output instanceof Blob) return output;
+/** Read a short, human-readable body excerpt for logs and `detail`. */
+async function readBodyHint(response: Response): Promise<string> {
+  try {
+    const text = await response.text();
+    return text.trim().slice(0, 300);
+  } catch {
+    return "";
+  }
+}
 
-  if (output instanceof ArrayBuffer) {
-    return new Blob([output], { type: "image/png" });
+/**
+ * Map an HTTP failure from a Space to a typed provider error.
+ *
+ * Exported so the mapping is unit-tested without a network call.
+ */
+export function mapSpaceHttpError(
+  status: number,
+  body: string,
+  stage: "upload" | "call" | "stream" | "download",
+): AiGenerationError {
+  const detail = `${stage} ${status}: ${body}`.trim().slice(0, 600);
+
+  if (status === 401 || status === 403) {
+    return new AiGenerationError(
+      "The Hugging Face token was rejected by the Space. Check HF_TOKEN in .env.local.",
+      "AI_NOT_CONFIGURED",
+      detail,
+    );
   }
 
-  if (ArrayBuffer.isView(output)) {
-    const view = output as ArrayBufferView;
-    const buffer = new ArrayBuffer(view.byteLength);
-    new Uint8Array(buffer).set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+  if (status === 402) {
+    return new AiGenerationError(
+      "The Hugging Face Space asked for billing details. Pick another Space with HF_SPACE_PRIMARY, or set AI_PROVIDER=gemini.",
+      "BILLING_DISABLED",
+      detail,
+    );
+  }
 
-    return new Blob([buffer], { type: "image/png" });
+  if (status === 429) {
+    return new AiGenerationError(
+      "The free ZeroGPU quota is used up for now. Wait a few minutes and try again.",
+      "RATE_LIMITED",
+      detail,
+      undefined,
+      120,
+    );
+  }
+
+  if (status === 503) {
+    return new AiGenerationError(
+      "The Space is starting up or queued. Try again in a minute.",
+      "PROVIDER_BUSY",
+      detail,
+      undefined,
+      30,
+    );
+  }
+
+  if (status === 404) {
+    return new AiGenerationError(
+      "The Space endpoint was not found. It may have been renamed or paused.",
+      "MODEL_NOT_FOUND",
+      detail,
+    );
+  }
+
+  if (status === 400 || status === 413 || status === 422) {
+    return new AiGenerationError(
+      "The Space rejected the request. Try a smaller or clearer photo.",
+      "INVALID_PAYLOAD",
+      detail,
+    );
+  }
+
+  return new AiGenerationError(
+    "The Hugging Face Space request failed. Check the server log for the exact error.",
+    "UPSTREAM_ERROR",
+    detail,
+  );
+}
+
+/**
+ * Map the message of an SSE `error` event.
+ *
+ * ZeroGPU reports quota and queue problems inside the stream, not as HTTP
+ * statuses, so this is the only place those two are distinguished. Order matters:
+ * a quota message often also mentions the queue.
+ */
+export function mapSpaceEventError(message: string): AiGenerationError {
+  const detail = message.trim().slice(0, 600) || "unknown Space error";
+  const lower = detail.toLowerCase();
+
+  if (
+    lower.includes("quota") ||
+    lower.includes("exceeded your gpu") ||
+    lower.includes("gpu task") ||
+    lower.includes("out of gpu") ||
+    lower.includes("free tier limit")
+  ) {
+    return new AiGenerationError(
+      "The free ZeroGPU quota for this Space is used up. Wait a few minutes, or switch AI_PROVIDER to gemini.",
+      "RATE_LIMITED",
+      detail,
+      undefined,
+      120,
+    );
+  }
+
+  if (
+    lower.includes("nsfw") ||
+    lower.includes("safety") ||
+    lower.includes("flagged") ||
+    lower.includes("blocked")
+  ) {
+    return new AiGenerationError(
+      "The Space blocked this image. Try a different photo or a softer redesign.",
+      "SAFETY_BLOCKED",
+      detail,
+    );
+  }
+
+  if (
+    lower.includes("queue") ||
+    lower.includes("busy") ||
+    lower.includes("is full") ||
+    lower.includes("too many") ||
+    lower.includes("concurrent") ||
+    lower.includes("try again later")
+  ) {
+    return new AiGenerationError(
+      "The Space is busy right now. Try again in a minute.",
+      "PROVIDER_BUSY",
+      detail,
+      undefined,
+      30,
+    );
+  }
+
+  if (
+    lower.includes("invalid") ||
+    lower.includes("unsupported") ||
+    lower.includes("expected") ||
+    lower.includes("too large") ||
+    lower.includes("could not process")
+  ) {
+    return new AiGenerationError(
+      "The Space could not process this request. Try a smaller or clearer photo.",
+      "INVALID_PAYLOAD",
+      detail,
+    );
+  }
+
+  return new AiGenerationError(
+    "The Space returned an error while rendering. Check the server log for the exact message.",
+    "UPSTREAM_ERROR",
+    detail,
+  );
+}
+
+/** Map a transport failure (abort, DNS, TLS reset) to a typed error. */
+export function mapTransportError(cause: unknown, timedOut: boolean): AiGenerationError {
+  if (cause instanceof AiGenerationError) return cause;
+
+  if (timedOut) {
+    return new AiGenerationError(
+      "The Space took too long to render. Try again, or use a smaller photo.",
+      "TIMEOUT",
+      `deadline reached after ${HF_SPACE_TIMEOUT_MS}ms`,
+      cause,
+    );
+  }
+
+  const message = cause instanceof Error ? cause.message : String(cause ?? "unknown error");
+
+  return new AiGenerationError(
+    "Could not reach the Hugging Face Space. Check the server log; a VPN or firewall can block hf.space.",
+    "UPSTREAM_ERROR",
+    message.slice(0, 600),
+    cause,
+  );
+}
+
+/** One parsed Server-Sent Event. */
+export interface SseFrame {
+  event: string;
+  data: string;
+}
+
+/**
+ * Parse a single SSE frame (the text between two blank lines).
+ *
+ * Returns `null` for comment/heartbeat frames, which Gradio sends as a bare
+ * `:` line while the GPU is still warming up.
+ */
+export function parseSseFrame(raw: string): SseFrame | null {
+  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+
+  let event = "message";
+  const dataLines: string[] = [];
+
+  for (const line of lines) {
+    if (line.length === 0 || line.startsWith(":")) continue;
+
+    if (line.startsWith("event:")) {
+      event = line.slice("event:".length).trim();
+      continue;
+    }
+
+    if (line.startsWith("data:")) {
+      // A single optional space after the colon is part of the SSE grammar.
+      dataLines.push(line.slice("data:".length).replace(/^ /, ""));
+    }
+  }
+
+  if (dataLines.length === 0) return null;
+
+  return { event, data: dataLines.join("\n") };
+}
+
+/** Outcome of reading the event stream to its terminal frame. */
+export type SseOutcome =
+  | { kind: "complete"; data: unknown }
+  | { kind: "error"; message: string };
+
+/**
+ * Read the SSE stream until it ends or reports `complete` / `error`.
+ *
+ * Chunk boundaries do not respect frame boundaries, so the decoder buffer is
+ * only split on blank lines and the remainder is carried to the next chunk.
+ */
+export async function readSseStream(response: Response): Promise<SseOutcome> {
+  const body = response.body;
+
+  if (body === null) {
+    throw new AiGenerationError(
+      "The Space returned an empty event stream.",
+      "UPSTREAM_ERROR",
+      "response.body was null",
+    );
+  }
+
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+
+  let buffer = "";
+
+  const drain = (): SseOutcome | null => {
+    let boundary = buffer.replace(/\r\n/g, "\n").indexOf("\n\n");
+    let normalised = buffer.replace(/\r\n/g, "\n");
+
+    while (boundary !== -1) {
+      const frameText = normalised.slice(0, boundary);
+      normalised = normalised.slice(boundary + 2);
+      buffer = normalised;
+
+      const frame = parseSseFrame(frameText);
+
+      if (frame !== null) {
+        if (frame.event === "complete") {
+          return { kind: "complete", data: parseSsePayload(frame.data) };
+        }
+
+        if (frame.event === "error") {
+          return { kind: "error", message: readSseErrorMessage(frame.data) };
+        }
+      }
+
+      boundary = normalised.indexOf("\n\n");
+    }
+
+    buffer = normalised;
+    return null;
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      const outcome = drain();
+
+      if (outcome !== null) {
+        await reader.cancel().catch(() => undefined);
+        return outcome;
+      }
+    }
+
+    buffer += decoder.decode();
+
+    // A final frame may arrive without the trailing blank line.
+    const tail = parseSseFrame(buffer);
+
+    if (tail !== null) {
+      if (tail.event === "complete") {
+        return { kind: "complete", data: parseSsePayload(tail.data) };
+      }
+
+      if (tail.event === "error") {
+        return { kind: "error", message: readSseErrorMessage(tail.data) };
+      }
+    }
+
+    return {
+      kind: "error",
+      message: "the event stream closed before the render completed (the Space may have timed out or restarted)",
+    };
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/** Parse a `complete` payload, tolerating a plain string. */
+function parseSsePayload(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return raw;
+  }
+}
+
+/** Pull a readable message out of an `error` payload. */
+function readSseErrorMessage(raw: string): string {
+  const parsed = parseSsePayload(raw);
+
+  if (typeof parsed === "string") return parsed;
+
+  if (typeof parsed === "object" && parsed !== null) {
+    const record = parsed as { error?: unknown; message?: unknown; detail?: unknown };
+
+    for (const candidate of [record.error, record.message, record.detail]) {
+      if (typeof candidate === "string" && candidate.trim().length > 0) return candidate;
+    }
+
+    try {
+      return JSON.stringify(parsed).slice(0, 600);
+    } catch {
+      return "unknown Space error";
+    }
+  }
+
+  return raw.slice(0, 600);
+}
+
+/**
+ * Pull the generated file out of a `complete` payload.
+ *
+ * Gradio returns `[{ path, url, ... }]`; older builds omit `url`, in which case
+ * the file is served from the Space's own file route.
+ */
+export function extractRenderedFile(
+  payload: unknown,
+  baseUrl: string,
+): { url: string; mimeType?: string } | null {
+  const entry = Array.isArray(payload) ? payload[0] : payload;
+
+  if (typeof entry === "string" && entry.length > 0) {
+    // A bare string is a stored server path, not a URL: Gradio serves it from
+    // its own file route. A value that is already a URL, or already names that
+    // route, is used as-is so a proxy deployment keeps working.
+    if (/^https?:\/\//i.test(entry) || entry.startsWith("/gradio_api/")) {
+      return { url: toAbsoluteUrl(entry, baseUrl) };
+    }
+
+    return { url: `${baseUrl}/gradio_api/file=${entry}` };
+  }
+
+  if (typeof entry !== "object" || entry === null) return null;
+
+  const record = entry as { url?: unknown; path?: unknown; mime_type?: unknown };
+
+  if (typeof record.url === "string" && record.url.length > 0) {
+    return {
+      url: toAbsoluteUrl(record.url, baseUrl),
+      ...(typeof record.mime_type === "string" ? { mimeType: record.mime_type } : {}),
+    };
+  }
+
+  if (typeof record.path === "string" && record.path.length > 0) {
+    return {
+      url: `${baseUrl}/gradio_api/file=${record.path}`,
+      ...(typeof record.mime_type === "string" ? { mimeType: record.mime_type } : {}),
+    };
   }
 
   return null;
 }
 
-/** Convert the returned blob into the base64 data URL the API returns. */
-async function toGeneratedImage(
-  output: unknown,
-  model: string,
-  usedFallback: boolean,
-  context: ImageEditContext | undefined,
-): Promise<GeneratedImage> {
-  const blob = toBlob(output);
+/** Resolve a Space-relative file URL against the Space base URL. */
+function toAbsoluteUrl(value: string, baseUrl: string): string {
+  if (/^https?:\/\//i.test(value)) return value;
 
-  if (blob === null || blob.size === 0) {
-    throw new AiGenerationError(
-      "The image model returned no image. Try again, or use a different photo.",
-      "NO_IMAGE_RETURNED",
-      `model=${model} type=${typeof output}`,
-    );
-  }
+  const path = value.startsWith("/") ? value : `/${value}`;
 
-  const buffer = await blob.arrayBuffer();
-  const base64 = Buffer.from(buffer).toString("base64");
-  const mimeType = blob.type.length > 0 ? blob.type : "image/png";
-
-  return {
-    dataUrl: `data:${mimeType};base64,${base64}`,
-    base64,
-    mimeType,
-    notes: buildArchitectureNotes(context),
-    model,
-    usedFallback,
-  };
+  return `${baseUrl}${path}`;
 }
 
-/** One model attempt, bounded by the shared deadline. */
-async function attempt(
-  client: ImageToImageClient,
-  model: string,
-  blob: Blob,
+/** Read the mime type from a response, ignoring parameters like `charset`. */
+function mimeTypeOf(response: Response, fallback: string): string {
+  const raw = response.headers.get("content-type") ?? "";
+  const value = raw.split(";")[0]?.trim().toLowerCase() ?? "";
+
+  return value.startsWith("image/") ? value : fallback;
+}
+
+/**
+ * True when the primary Space failed in a way the fallback Space might survive.
+ *
+ * Auth and payload failures are excluded because they are properties of the
+ * request, not of the Space. Timeouts are excluded because there is no budget
+ * left to spend on a second render.
+ */
+export function shouldTryFallbackSpace(error: AiGenerationError): boolean {
+  switch (error.code) {
+    case "MODEL_NOT_FOUND":
+    case "PROVIDER_BUSY":
+    case "RATE_LIMITED":
+    case "UPSTREAM_ERROR":
+    case "NO_IMAGE_RETURNED":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** Build a `FormData` body with the photo under Gradio's `files` field. */
+function buildUploadForm(blob: Blob, fileName: string): FormData {
+  const form = new FormData();
+  // A filename is required: Gradio names the stored file after it.
+  form.append("files", blob, fileName);
+
+  return form;
+}
+
+/**
+ * Run one Space render: upload, call, stream, download.
+ *
+ * Every step shares one `AbortSignal`, so a single deadline covers the whole
+ * protocol rather than each hop separately.
+ */
+async function renderOnSpace(
+  space: GradioSpace,
+  config: HuggingFaceConfig,
   input: GenerateRedesignInput,
   deadline: number,
   now: () => number,
+  fetchImpl: FetchLike,
   usedFallback: boolean,
 ): Promise<GeneratedImage> {
   const remainingMs = deadline - now();
 
   if (remainingMs <= 1_000) {
     throw new AiGenerationError(
-      "The image model took too long to respond. Try again, or use a smaller photo.",
+      "The Space took too long to render. Try again, or use a smaller photo.",
       "TIMEOUT",
-      "no time budget left before the attempt started",
+      "no time budget left before the Space attempt started",
     );
   }
 
@@ -421,41 +646,171 @@ async function attempt(
     controller.abort();
   }, remainingMs);
 
-  let output: Blob;
+  const authHeaders = { Authorization: `Bearer ${config.token}` };
 
   try {
-    output = await client.imageToImage(
-      {
-        model,
-        inputs: blob,
-        provider: "auto",
-        parameters: { prompt: input.prompt },
-      },
-      {
-        signal: controller.signal,
-        // No hidden SDK retries: the shared 60 s budget must stay predictable.
-        retry_on_error: false,
-      },
-    );
-  } catch (cause) {
-    if (timedOut) {
-      throw new AiGenerationError(
-        "The image model took too long to respond. Try again, or use a smaller photo.",
-        "TIMEOUT",
-        `model=${model} budget=${remainingMs}ms`,
+    // --- Step A: upload the room photo -------------------------------------
+    const blob = base64ToBlob(stripDataUrlPrefix(input.imageBase64), input.mimeType);
+    const uploadResponse = await fetchImpl(`${space.baseUrl}/gradio_api/upload`, {
+      method: "POST",
+      headers: authHeaders,
+      body: buildUploadForm(blob, `room.${extensionFor(input.mimeType)}`),
+      signal: controller.signal,
+    });
+
+    if (!uploadResponse.ok) {
+      throw mapSpaceHttpError(
+        uploadResponse.status,
+        await readBodyHint(uploadResponse),
+        "upload",
       );
     }
 
-    throw cause;
+    const uploadedPath = readUploadedPath(await uploadResponse.json());
+
+    if (uploadedPath === null) {
+      throw new AiGenerationError(
+        "The Space did not accept the photo upload.",
+        "UPSTREAM_ERROR",
+        "upload response contained no file path",
+      );
+    }
+
+    // --- Step B: start the inference ---------------------------------------
+    const callResponse = await fetchImpl(`${space.baseUrl}/gradio_api/call/infer`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ data: space.buildData(uploadedPath, input.prompt) }),
+      signal: controller.signal,
+    });
+
+    if (!callResponse.ok) {
+      throw mapSpaceHttpError(
+        callResponse.status,
+        await readBodyHint(callResponse),
+        "call",
+      );
+    }
+
+    const eventId = readEventId(await callResponse.json());
+
+    if (eventId === null) {
+      throw new AiGenerationError(
+        "The Space did not return an event id.",
+        "UPSTREAM_ERROR",
+        "call response contained no event_id",
+      );
+    }
+
+    // --- Step C: stream the result -----------------------------------------
+    const streamResponse = await fetchImpl(
+      `${space.baseUrl}/gradio_api/call/infer/${encodeURIComponent(eventId)}`,
+      {
+        method: "GET",
+        headers: { ...authHeaders, Accept: "text/event-stream" },
+        signal: controller.signal,
+      },
+    );
+
+    if (!streamResponse.ok) {
+      throw mapSpaceHttpError(
+        streamResponse.status,
+        await readBodyHint(streamResponse),
+        "stream",
+      );
+    }
+
+    const outcome = await readSseStream(streamResponse);
+
+    if (outcome.kind === "error") {
+      throw mapSpaceEventError(outcome.message);
+    }
+
+    const file = extractRenderedFile(outcome.data, space.baseUrl);
+
+    if (file === null) {
+      throw new AiGenerationError(
+        "The Space finished without returning an image.",
+        "NO_IMAGE_RETURNED",
+        String(JSON.stringify(outcome.data)).slice(0, 300),
+      );
+    }
+
+    // --- Download the rendered image ---------------------------------------
+    const imageResponse = await fetchImpl(file.url, {
+      method: "GET",
+      headers: authHeaders,
+      signal: controller.signal,
+    });
+
+    if (!imageResponse.ok) {
+      throw mapSpaceHttpError(
+        imageResponse.status,
+        await readBodyHint(imageResponse),
+        "download",
+      );
+    }
+
+    const buffer = await imageResponse.arrayBuffer();
+
+    if (buffer.byteLength === 0) {
+      throw new AiGenerationError(
+        "The Space returned an empty image.",
+        "NO_IMAGE_RETURNED",
+        `download of ${file.url} was 0 bytes`,
+      );
+    }
+
+    const base64 = Buffer.from(buffer).toString("base64");
+    const mimeType = mimeTypeOf(imageResponse, file.mimeType ?? "image/png");
+
+    return {
+      dataUrl: `data:${mimeType};base64,${base64}`,
+      base64,
+      mimeType,
+      notes: buildArchitectureNotes(input.context),
+      model: space.label,
+      usedFallback,
+    };
+  } catch (cause) {
+    throw mapTransportError(cause, timedOut);
   } finally {
     clearTimeout(timer);
   }
+}
 
-  return toGeneratedImage(output, model, usedFallback, input.context);
+/** Read `paths[0]` from Gradio's upload response, tolerating a bare array. */
+function readUploadedPath(payload: unknown): string | null {
+  if (Array.isArray(payload)) {
+    const first = payload[0];
+    return typeof first === "string" && first.length > 0 ? first : null;
+  }
+
+  if (typeof payload === "object" && payload !== null) {
+    const record = payload as { paths?: unknown; files?: unknown };
+    const list = Array.isArray(record.paths) ? record.paths : record.files;
+
+    if (Array.isArray(list)) {
+      const first = list[0];
+      return typeof first === "string" && first.length > 0 ? first : null;
+    }
+  }
+
+  return null;
+}
+
+/** Read `event_id` from the call response. */
+function readEventId(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null) return null;
+
+  const record = payload as { event_id?: unknown };
+  const value = record.event_id;
+
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 /**
- * Generate a redesigned room image through Hugging Face.
+ * Generate a redesigned room image on a free ZeroGPU Space.
  *
  * Throws `AiGenerationError` with a stable `code` for every failure mode, so the
  * route maps it to an HTTP status without string matching.
@@ -475,40 +830,51 @@ export async function generateRedesignWithHuggingFace(
   }
 
   const now = deps.now ?? (() => Date.now());
-  const deadline = now() + GENERATION_TIMEOUT_MS;
+  const fetchImpl: FetchLike = deps.fetchImpl ?? ((url, init) => fetch(url, init));
 
-  const client: ImageToImageClient =
-    deps.client ?? (new InferenceClient(config.token) as unknown as ImageToImageClient);
-
-  const blob = base64ToBlob(stripDataUrlPrefix(input.imageBase64), input.mimeType);
-  const primaryModel = config.model;
+  const deadline = now() + HF_SPACE_TIMEOUT_MS;
+  const spaces = resolveSpaces(config);
 
   try {
-    return await attempt(client, primaryModel, blob, input, deadline, now, false);
+    return await renderOnSpace(
+      spaces.primary,
+      config,
+      input,
+      deadline,
+      now,
+      fetchImpl,
+      false,
+    );
   } catch (cause) {
-    const primaryError = mapHuggingFaceError(cause);
+    const primaryError = mapTransportError(cause, false);
 
-    // Only "missing / temporarily unavailable" earns a second model, and only
-    // with enough time left to finish the edit.
     const canFallback =
-      isModelUnavailableError(cause) &&
-      primaryModel !== FALLBACK_HF_IMAGE_MODEL &&
-      deadline - now() > 5_000;
+      spaces.primary.baseUrl !== spaces.fallback.baseUrl &&
+      shouldTryFallbackSpace(primaryError) &&
+      deadline - now() > HF_SPACE_FALLBACK_MIN_REMAINING_MS;
 
     if (!canFallback) throw primaryError;
 
     console.warn(
-      `[ai] huggingface model "${primaryModel}" unavailable; retrying once with "${FALLBACK_HF_IMAGE_MODEL}"`,
+      `[ai] space "${spaces.primary.baseUrl}" failed code=${primaryError.code}; retrying once on "${spaces.primary.baseUrl === spaces.fallback.baseUrl ? "same" : spaces.fallback.baseUrl}"`,
       primaryError.detail ?? "",
     );
 
     try {
-      return await attempt(client, FALLBACK_HF_IMAGE_MODEL, blob, input, deadline, now, true);
+      return await renderOnSpace(
+        spaces.fallback,
+        config,
+        input,
+        deadline,
+        now,
+        fetchImpl,
+        true,
+      );
     } catch (fallbackCause) {
-      const fallbackError = mapHuggingFaceError(fallbackCause);
+      const fallbackError = mapTransportError(fallbackCause, false);
 
       throw new AiGenerationError(
-        `Neither "${primaryModel}" nor "${FALLBACK_HF_IMAGE_MODEL}" could render this room right now.`,
+        `Neither the primary nor the fallback Space could render this room right now.`,
         fallbackError.code === "TIMEOUT" ? "TIMEOUT" : fallbackError.code,
         `${primaryError.detail ?? ""} | fallback: ${fallbackError.detail ?? ""}`
           .trim()
@@ -519,3 +885,9 @@ export async function generateRedesignWithHuggingFace(
     }
   }
 }
+
+/** Exposed for the status pill and tests: the default Space pair. */
+export const DEFAULT_SPACES = {
+  primary: DEFAULT_HF_SPACE_PRIMARY,
+  fallback: DEFAULT_HF_SPACE_FALLBACK,
+} as const;
