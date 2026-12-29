@@ -5,9 +5,9 @@ import { cn } from "@/lib/utils";
 /**
  * Card surfaces.
  *
- * Three elevations are enough for the studio: a flat panel, a raised panel and
- * a borderless inset. Everything uses the hairline white border rather than a
- * shadow, because shadows are invisible on near-black backgrounds.
+ * On an alabaster canvas a white card reads as a mounted print: the hairline
+ * border defines the edge, and the shadow is only just enough to lift the card
+ * off the paper. Heavy drop shadows would look like a dashboard, not a gallery.
  */
 
 export function Card({ className, ...props }: ComponentProps<"div">) {
@@ -15,7 +15,7 @@ export function Card({ className, ...props }: ComponentProps<"div">) {
     <div
       className={cn(
         "border-border-subtle bg-surface rounded-xl border",
-        "backdrop-blur-[2px]",
+        "shadow-[0_1px_2px_rgb(24_23_21/0.04)]",
         className,
       )}
       {...props}
@@ -29,12 +29,20 @@ export function CardHeader({ className, ...props }: ComponentProps<"div">) {
 
 export function CardTitle({ className, ...props }: ComponentProps<"h2">) {
   return (
-    <h2 className={cn("text-base font-semibold tracking-tight", className)} {...props} />
+    <h2
+      className={cn("font-editorial text-lg leading-snug font-medium tracking-tight", className)}
+      {...props}
+    />
   );
 }
 
 export function CardDescription({ className, ...props }: ComponentProps<"p">) {
-  return <p className={cn("text-muted-foreground text-sm", className)} {...props} />;
+  return (
+    <p
+      className={cn("text-muted-foreground text-[13px] leading-relaxed", className)}
+      {...props}
+    />
+  );
 }
 
 export function CardContent({ className, ...props }: ComponentProps<"div">) {
@@ -58,7 +66,7 @@ export function SectionLabel({ className, ...props }: ComponentProps<"p">) {
   return (
     <p
       className={cn(
-        "text-muted-foreground text-[11px] font-semibold tracking-[0.14em] uppercase",
+        "text-muted-foreground text-[10px] font-semibold tracking-[0.16em] uppercase",
         className,
       )}
       {...props}

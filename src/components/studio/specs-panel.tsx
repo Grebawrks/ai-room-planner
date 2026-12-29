@@ -58,7 +58,7 @@ export function SpecsPanel({ content, onChange, disabled }: SpecsPanelProps) {
   }
 
   return (
-    <div className="border-border-subtle bg-surface rounded-lg border">
+    <div className="border-border-subtle bg-surface rounded-xl border shadow-[0_1px_2px_rgb(24_23_21/0.04)]">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -256,8 +256,8 @@ export function SpecsPanel({ content, onChange, disabled }: SpecsPanelProps) {
                     className={cn(
                       "flex cursor-pointer items-center gap-1.5 rounded border px-1.5 py-1 text-[10px] transition-colors",
                       checked
-                        ? "border-primary/40 bg-primary/10 text-foreground"
-                        : "border-border-subtle text-muted-foreground hover:bg-surface-raised",
+                        ? "border-primary/40 bg-accent-soft text-foreground"
+                        : "border-border-subtle text-muted-foreground hover:border-border-strong hover:bg-surface-muted",
                     )}
                   >
                     <input

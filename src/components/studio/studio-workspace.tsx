@@ -71,6 +71,10 @@ interface StudioWorkspaceProps {
  *
  * The left inspector owns every input; the right canvas owns every output. State
  * lives here so both halves stay in sync without prop-drilling through contexts.
+ *
+ * Visually this is the gallery's workbench: a white 400px inspector that scrolls
+ * on its own with the Generate/Save bar pinned to its foot, and an alabaster
+ * stage where the photographs are the only saturated thing on screen.
  */
 export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
   const [content, setContent] = useState<RoomProjectContent>(() => {
@@ -160,10 +164,12 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
       naturalLight: sample.naturalLight,
     }));
 
+    // The sample photo is a same-origin file, so the canvas stays untainted and
+    // `toApiImagePayload` can rasterise it for the API without CORS trouble.
     setSource({
       kind: "sample",
       sampleId: sample.id,
-      dataUrl: sample.beforeDataUrl,
+      dataUrl: sample.beforeSrc,
       label: sample.label,
     });
     setRenders([]);
@@ -247,10 +253,7 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
           ? content.name.trim()
           : `${style.label} ${roomType.label.toLowerCase()}`;
 
-      await save(
-        { ...content, name },
-        { generatedRenders: renders },
-      );
+      await save({ ...content, name }, { generatedRenders: renders });
 
       setSavedMessage("Project saved.");
     } catch (cause) {
@@ -274,13 +277,13 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
   const canGenerate = source.kind !== "none" && !isGenerating;
 
   return (
-    <div className="mx-auto grid w-full max-w-[1600px] gap-4 px-4 py-4 sm:px-6 lg:grid-cols-[400px_1fr] lg:items-start">
+    <div className="mx-auto grid w-full max-w-[1700px] gap-5 px-4 py-5 sm:px-6 lg:grid-cols-[400px_1fr] lg:items-start lg:gap-7 lg:px-8 lg:py-7">
       {/* ================= LEFT INSPECTOR ================= */}
-      <aside className="studio-scroll flex flex-col gap-3 lg:sticky lg:top-[4.25rem] lg:max-h-[calc(100vh-5.5rem)] lg:overflow-y-auto lg:pr-1">
+      <aside className="studio-scroll flex flex-col gap-3 lg:sticky lg:top-[5rem] lg:max-h-[calc(100vh-6.5rem)] lg:overflow-y-auto lg:pr-1">
         {/* 1. Image */}
-        <section className="border-border-subtle bg-surface flex flex-col gap-2 rounded-lg border p-3">
+        <section className="border-border-subtle bg-surface flex flex-col gap-3 rounded-xl border p-4 shadow-[0_1px_2px_rgb(24_23_21/0.04)]">
           <div className="flex items-center justify-between">
-            <h2 className="text-[11px] font-semibold tracking-wide uppercase">
+            <h2 className="text-[10px] font-semibold tracking-[0.16em] uppercase">
               Room photo
             </h2>
             {source.kind !== "none" ? (
@@ -308,7 +311,7 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isPreparing}
-              className="border-border-subtle hover:border-primary/40 hover:bg-surface-raised flex flex-col items-center gap-1.5 rounded-lg border border-dashed px-3 py-6 transition-colors"
+              className="border-border-strong hover:border-primary/50 hover:bg-surface-muted flex flex-col items-center gap-2 rounded-lg border border-dashed px-3 py-7 transition-colors"
             >
               {isPreparing ? (
                 <Loader2 aria-hidden="true" className="text-primary size-5 animate-spin" />
@@ -323,14 +326,14 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
               </span>
             </button>
           ) : (
-            <div className="flex items-center gap-2">
-              {/* eslint-disable-next-line @next/next/no-img-element -- local data URL */}
+            <div className="flex items-center gap-2.5">
+              {/* eslint-disable-next-line @next/next/no-img-element -- local data URL or static photo */}
               <img
                 src={source.dataUrl}
                 alt={source.label}
-                className="border-border-subtle size-12 shrink-0 rounded border object-cover"
+                className="border-border-subtle size-14 shrink-0 rounded-md border object-cover"
               />
-              <div className="flex min-w-0 flex-col">
+              <div className="flex min-w-0 flex-col gap-0.5">
                 <span className="truncate text-[11px] font-medium">{source.label}</span>
                 <button
                   type="button"
@@ -350,34 +353,62 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
             </p>
           ) : null}
 
-          <div className="flex flex-col gap-1">
-            <span className="text-muted-foreground font-mono text-[10px] tracking-wide uppercase">
+          <div className="flex flex-col gap-2">
+            <span className="text-muted-foreground font-mono text-[9px] tracking-[0.16em] uppercase">
               Try a sample room
             </span>
-            <div className="flex flex-wrap gap-1">
-              {SAMPLE_ROOMS.map((sample) => (
-                <button
-                  key={sample.id}
-                  type="button"
-                  onClick={() => loadSample(sample.id)}
-                  title={sample.description}
-                  className={cn(
-                    "rounded border px-2 py-1 text-[10px] transition-colors",
-                    source.kind === "sample" && source.sampleId === sample.id
-                      ? "border-primary/50 bg-primary/10 text-primary"
-                      : "border-border-subtle text-muted-foreground hover:border-white/20 hover:text-foreground",
-                  )}
-                >
-                  {sample.label}
-                </button>
-              ))}
+            <div className="grid grid-cols-3 gap-1.5">
+              {SAMPLE_ROOMS.map((sample) => {
+                const selected =
+                  source.kind === "sample" && source.sampleId === sample.id;
+
+                return (
+                  <button
+                    key={sample.id}
+                    type="button"
+                    onClick={() => loadSample(sample.id)}
+                    title={sample.description}
+                    aria-pressed={selected}
+                    className={cn(
+                      "group flex flex-col overflow-hidden rounded-md border text-left transition-all",
+                      selected
+                        ? "border-primary/60 ring-primary/25 ring-1"
+                        : "border-border-subtle hover:border-border-strong",
+                    )}
+                  >
+                    {/* Warm stone behind the photo: a failed load stays calm. */}
+                    <span className="bg-surface-muted block aspect-[4/3] w-full overflow-hidden">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- local static photo */}
+                      <img
+                        src={sample.beforeSrc}
+                        alt=""
+                        aria-hidden="true"
+                        loading="lazy"
+                        className="size-full object-cover transition-transform duration-500 group-hover:scale-[1.05]"
+                      />
+                    </span>
+                    <span
+                      className={cn(
+                        "truncate px-1.5 py-1 text-[9px] leading-none font-medium",
+                        selected ? "text-primary" : "text-muted-foreground",
+                      )}
+                    >
+                      {sample.roomType === "living-room"
+                        ? "Living"
+                        : sample.roomType === "bedroom"
+                          ? "Bedroom"
+                          : "Office"}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </section>
 
         {/* 2. Mode */}
-        <section className="border-border-subtle bg-surface flex flex-col gap-2 rounded-lg border p-3">
-          <h2 className="text-[11px] font-semibold tracking-wide uppercase">Mode</h2>
+        <section className="border-border-subtle bg-surface flex flex-col gap-2.5 rounded-xl border p-4 shadow-[0_1px_2px_rgb(24_23_21/0.04)]">
+          <h2 className="text-[10px] font-semibold tracking-[0.16em] uppercase">Mode</h2>
           <ModeSelector value={mode} onChange={setMode} disabled={isGenerating} />
           <p className="text-muted-foreground text-[10px] leading-relaxed">
             {modeDef.description}
@@ -385,8 +416,10 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
         </section>
 
         {/* 3. Room type + style */}
-        <section className="border-border-subtle bg-surface flex flex-col gap-2 rounded-lg border p-3">
-          <h2 className="text-[11px] font-semibold tracking-wide uppercase">Room & style</h2>
+        <section className="border-border-subtle bg-surface flex flex-col gap-2.5 rounded-xl border p-4 shadow-[0_1px_2px_rgb(24_23_21/0.04)]">
+          <h2 className="text-[10px] font-semibold tracking-[0.16em] uppercase">
+            Room &amp; style
+          </h2>
 
           <Field label="Room type" htmlFor="studio-room-type">
             <select
@@ -396,7 +429,7 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
               onChange={(event) =>
                 updateContent({ roomType: event.target.value as RoomTypeId })
               }
-              className="border-border-subtle bg-background/60 hover:border-white/20 focus-visible:border-primary h-8 w-full rounded-lg border px-2 text-xs focus-visible:outline-none"
+              className="border-border-strong bg-surface hover:border-[#C4BBA9] focus-visible:border-primary h-8 w-full rounded-lg border px-2 text-xs focus-visible:outline-none"
             >
               {ROOM_TYPES.map((type) => (
                 <option key={type.id} value={type.id}>
@@ -408,15 +441,13 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
 
           <StyleGrid
             value={content.style.styleId}
-            onChange={(styleId) =>
-              updateContent({ style: { ...content.style, styleId } })
-            }
+            onChange={(styleId) => updateContent({ style: { ...content.style, styleId } })}
             disabled={isGenerating}
           />
         </section>
 
         {/* 4. Structure lock + intensity */}
-        <section className="border-border-subtle bg-surface flex flex-col gap-3 rounded-lg border p-3">
+        <section className="border-border-subtle bg-surface flex flex-col gap-3.5 rounded-xl border p-4 shadow-[0_1px_2px_rgb(24_23_21/0.04)]">
           <Switch
             id="structure-lock"
             checked={structureLock}
@@ -426,7 +457,7 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
           />
 
           <div className="flex flex-col gap-1.5">
-            <span className="text-muted-foreground font-mono text-[10px] tracking-wide uppercase">
+            <span className="text-muted-foreground font-mono text-[9px] tracking-[0.16em] uppercase">
               Intensity
             </span>
             <div role="radiogroup" aria-label="Intensity" className="grid grid-cols-3 gap-1">
@@ -440,10 +471,10 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
                   onClick={() => setIntensity(entry.id)}
                   title={entry.description}
                   className={cn(
-                    "rounded border px-1.5 py-1.5 text-[10px] font-medium transition-colors",
+                    "rounded-md border px-1.5 py-1.5 text-[10px] font-medium transition-colors",
                     intensity === entry.id
-                      ? "border-primary/50 bg-primary/10 text-primary"
-                      : "border-border-subtle text-muted-foreground hover:text-foreground",
+                      ? "border-primary/40 bg-accent-soft text-primary"
+                      : "border-border-subtle text-muted-foreground hover:border-border-strong hover:text-foreground",
                   )}
                 >
                   {entry.label}
@@ -489,7 +520,10 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
           </div>
 
           {savedMessage ? (
-            <p className="text-success text-[10px]">{savedMessage}</p>
+            <p className="text-success flex items-center gap-1 text-[10px]">
+              <span aria-hidden="true" className="bg-success size-1.5 rounded-full" />
+              {savedMessage}
+            </p>
           ) : null}
           {saveError ? (
             <p role="alert" className="text-danger text-[10px]">
@@ -504,20 +538,20 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <StatusPill />
           <p className="text-muted-foreground font-mono text-[10px]">
-            {roomType.label} · {style.label} · {modeDef.shortLabel}
+            {roomType.label} &middot; {style.label} &middot; {modeDef.shortLabel}
           </p>
         </div>
 
         {aiError ? (
           <div
             role="alert"
-            className="border-warning/40 bg-warning/5 flex flex-col gap-1 rounded-lg border p-3"
+            className="border-warning/30 bg-warning/5 flex flex-col gap-1 rounded-xl border p-3.5"
           >
             <p className="text-warning text-xs font-medium">
               {aiError.code === "AI_NOT_CONFIGURED"
                 ? "AI generation is not configured"
                 : "Generation failed"}
-              <span className="text-warning/60 ml-1.5 font-mono text-[10px]">
+              <span className="text-warning/70 ml-1.5 font-mono text-[10px]">
                 {aiError.code}
               </span>
             </p>
@@ -526,16 +560,17 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
         ) : null}
 
         {/* Canvas */}
-        <div className="border-border-subtle bg-surface relative overflow-hidden rounded-xl border">
+        <div className="border-border-subtle bg-surface relative overflow-hidden rounded-2xl border shadow-[0_2px_10px_-6px_rgb(24_23_21/0.18)]">
           {source.kind === "none" ? (
-            <div className="flex aspect-[3/2] flex-col items-center justify-center gap-3 p-8 text-center">
-              <span className="border-border-subtle bg-background text-muted-foreground grid size-12 place-items-center rounded-full border">
-                <ImagePlus aria-hidden="true" className="size-5" />
+            <div className="flex aspect-[3/2] flex-col items-center justify-center gap-4 p-8 text-center">
+              <span className="border-border-subtle bg-surface-muted text-primary grid size-14 place-items-center rounded-full border">
+                <ImagePlus aria-hidden="true" className="size-6" />
               </span>
-              <div className="flex flex-col gap-1">
-                <p className="text-sm font-medium">Start with a room photo</p>
-                <p className="text-muted-foreground max-w-sm text-xs">
-                  Upload a photo or load one of the sample rooms to see the Studio in action.
+              <div className="flex flex-col gap-1.5">
+                <p className="font-editorial text-xl font-medium">Start with a room photo</p>
+                <p className="text-muted-foreground max-w-sm text-xs leading-relaxed">
+                  Upload a photo or load one of the sample rooms to see the Studio in
+                  action.
                 </p>
               </div>
               <Button
@@ -561,7 +596,7 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
             </div>
           ) : (
             <div className="relative">
-              {/* eslint-disable-next-line @next/next/no-img-element -- local data URL */}
+              {/* eslint-disable-next-line @next/next/no-img-element -- local data URL or static photo */}
               <img
                 src={source.dataUrl}
                 alt={source.label}
@@ -596,22 +631,22 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
                 type="button"
                 onClick={() => setViewMode(entry)}
                 className={cn(
-                  "rounded border px-2.5 py-1 font-mono text-[10px] tracking-wide uppercase transition-colors",
+                  "rounded-md border px-2.5 py-1.5 font-mono text-[10px] tracking-[0.12em] uppercase transition-colors",
                   viewMode === entry
-                    ? "border-primary/50 bg-primary/10 text-primary"
-                    : "border-border-subtle text-muted-foreground hover:text-foreground",
+                    ? "border-primary/40 bg-accent-soft text-primary"
+                    : "border-border-subtle text-muted-foreground hover:border-border-strong hover:text-foreground",
                 )}
               >
                 {entry}
               </button>
             ))}
 
-            <span className="mx-1 h-4 w-px bg-white/10" aria-hidden="true" />
+            <span className="bg-border-subtle mx-1 h-4 w-px" aria-hidden="true" />
 
             <button
               type="button"
               onClick={handleDownload}
-              className="border-border-subtle text-muted-foreground hover:text-foreground flex items-center gap-1 rounded border px-2.5 py-1 font-mono text-[10px] tracking-wide uppercase transition-colors"
+              className="border-border-subtle text-muted-foreground hover:border-border-strong hover:text-foreground flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-mono text-[10px] tracking-[0.12em] uppercase transition-colors"
             >
               <Download aria-hidden="true" className="size-3" />
               PNG
@@ -621,7 +656,7 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
               type="button"
               onClick={() => void handleGenerate()}
               disabled={!canGenerate}
-              className="border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 flex items-center gap-1 rounded border px-2.5 py-1 font-mono text-[10px] tracking-wide uppercase transition-colors disabled:opacity-40"
+              className="border-primary/30 bg-accent-soft text-primary hover:bg-primary/15 hover:border-primary/50 flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 font-mono text-[10px] tracking-[0.12em] uppercase transition-colors disabled:opacity-40"
             >
               <Sparkles aria-hidden="true" className="size-3" />
               Variation
@@ -631,11 +666,11 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
 
         {/* Variation history */}
         {renders.length > 1 ? (
-          <div className="flex flex-col gap-1.5">
-            <span className="text-muted-foreground font-mono text-[10px] tracking-wide uppercase">
-              Session variations · {renders.length}
+          <div className="flex flex-col gap-2">
+            <span className="text-muted-foreground font-mono text-[10px] tracking-[0.14em] uppercase">
+              Session variations &middot; {renders.length}
             </span>
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
+            <div className="flex gap-2 overflow-x-auto pb-1">
               {renders.map((render, index) => (
                 <button
                   key={render.id}
@@ -643,19 +678,19 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
                   onClick={() => setActiveRenderId(render.id)}
                   title={`${render.mode} · ${render.intensity}`}
                   className={cn(
-                    "relative shrink-0 overflow-hidden rounded border transition-all",
+                    "relative shrink-0 overflow-hidden rounded-md border transition-all",
                     activeRender?.id === render.id
-                      ? "border-primary ring-primary/40 ring-1"
-                      : "border-border-subtle hover:border-white/25",
+                      ? "border-primary ring-primary/25 ring-1"
+                      : "border-border-subtle hover:border-border-strong",
                   )}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element -- local data URL */}
                   <img
                     src={render.dataUrl}
                     alt={`Variation ${renders.length - index}`}
-                    className="h-14 w-20 object-cover"
+                    className="h-16 w-24 object-cover"
                   />
-                  <span className="absolute bottom-0 left-0 bg-black/70 px-1 font-mono text-[9px] text-white/80">
+                  <span className="absolute bottom-0 left-0 bg-black/60 px-1.5 py-0.5 font-mono text-[9px] text-white/90">
                     v{renders.length - index}
                   </span>
                 </button>
@@ -666,15 +701,15 @@ export function StudioWorkspace({ initialStyleId }: StudioWorkspaceProps) {
 
         {/* Breakdown */}
         {activeRender ? (
-          <div className="border-border-subtle bg-surface rounded-xl border p-4">
+          <div className="border-border-subtle bg-surface rounded-2xl border p-5 shadow-[0_1px_2px_rgb(24_23_21/0.04)]">
             <RenderBreakdown render={activeRender} content={content} />
           </div>
         ) : source.kind !== "none" ? (
-          <div className="border-border-subtle bg-surface rounded-xl border p-4">
-            <p className="text-muted-foreground text-xs">
-              Press <span className="text-foreground font-medium">Generate Redesign</span> to
-              create the first render. The architectural specs on the left shape the prompt,
-              and the structure lock keeps the room&apos;s shell intact.
+          <div className="border-border-subtle bg-surface rounded-2xl border p-5 shadow-[0_1px_2px_rgb(24_23_21/0.04)]">
+            <p className="text-muted-foreground text-xs leading-relaxed">
+              Press <span className="text-foreground font-medium">Generate Redesign</span>{" "}
+              to create the first render. The architectural specs on the left shape the
+              prompt, and the structure lock keeps the room&apos;s shell intact.
             </p>
           </div>
         ) : null}
@@ -687,10 +722,10 @@ function Chip({ children, accent }: { children: React.ReactNode; accent?: boolea
   return (
     <span
       className={cn(
-        "rounded border px-1.5 py-0.5 font-mono text-[10px] backdrop-blur",
+        "rounded-full border px-2 py-0.5 font-mono text-[10px] backdrop-blur",
         accent
-          ? "border-primary/40 bg-primary/15 text-primary"
-          : "border-white/10 bg-black/55 text-white/80",
+          ? "border-primary/30 bg-primary/85 text-white"
+          : "text-foreground border-white/50 bg-white/85",
       )}
     >
       {children}

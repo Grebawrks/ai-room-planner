@@ -9,6 +9,10 @@ import { useEffect, useState } from "react";
  * The step list is a *progress narrative*, not a real progress bar: the API call
  * is a single request, so inventing a percentage would be dishonest. Steps
  * advance on a timer and the last one stays until the request settles.
+ *
+ * On the light theme this is a sheet of tracing paper over the photograph: a
+ * warm alabaster veil, one bronze sweep, and a short list of what the model is
+ * actually doing.
  */
 
 const STEPS = [
@@ -34,18 +38,18 @@ export function ScanningOverlay({ label }: { label?: string }) {
   }, []);
 
   return (
-    <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-5 overflow-hidden bg-background/85 backdrop-blur-sm">
+    <div className="bg-background/90 absolute inset-0 z-20 flex flex-col items-center justify-center gap-5 overflow-hidden backdrop-blur-sm">
       {/* Sweeping scan line */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="studio-scan-line h-1/2 w-full bg-gradient-to-b from-transparent via-primary/12 to-transparent" />
+        <div className="studio-scan-line via-primary/12 h-1/2 w-full bg-gradient-to-b from-transparent to-transparent" />
       </div>
 
-      <div className="border-primary/30 bg-primary/10 relative grid size-12 place-items-center rounded-full border">
+      <div className="border-primary/25 bg-accent-soft relative grid size-12 place-items-center rounded-full border">
         <Loader2 aria-hidden="true" className="text-primary size-5 animate-spin" />
       </div>
 
       <div className="relative flex flex-col items-center gap-3">
-        <p className="text-sm font-medium">{label ?? "Rendering your redesign"}</p>
+        <p className="font-editorial text-lg font-medium">{label ?? "Rendering your redesign"}</p>
 
         <ol className="flex flex-col gap-1.5" aria-live="polite">
           {STEPS.map((step, index) => {
@@ -57,10 +61,10 @@ export function ScanningOverlay({ label }: { label?: string }) {
                 key={step}
                 className={
                   isDone
-                    ? "text-muted-foreground/60 font-mono text-[10px] line-through"
+                    ? "text-muted-foreground/50 font-mono text-[10px] line-through"
                     : isCurrent
                       ? "text-primary font-mono text-[10px]"
-                      : "text-muted-foreground/30 font-mono text-[10px]"
+                      : "text-muted-foreground/40 font-mono text-[10px]"
                 }
               >
                 {isDone ? "✓" : isCurrent ? "▸" : "·"} {step}

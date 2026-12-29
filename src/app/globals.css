@@ -22,49 +22,52 @@
 @source "../types/**/*.{ts,tsx}";
 
 /*
- * Design tokens - "architectural studio".
+ * Design tokens — "luxury editorial gallery".
  *
- * A single dark palette drives the whole UI: obsidian surfaces, warm off-white
- * text, hairline white borders and a brushed-brass accent. No purple AI
- * gradients anywhere. Technical figures (m², dimensions, hex codes) use the
- * monospace stack.
+ * The palette is deliberately narrow: a warm alabaster canvas, pure white cards
+ * that read as mounted prints, warm stone for secondary surfaces, one bronze
+ * accent for action, and forest sage reserved for "ready" states only.
+ *
+ * Token *names* are unchanged from the previous dark theme, so every existing
+ * `bg-surface` / `text-muted-foreground` class keeps working; only the values
+ * moved from obsidian to paper. Zero neon, zero purple gradients.
  */
 :root {
-  /* Surfaces, darkest to lightest */
-  --studio-void: #0b0c0e;
-  --studio-base: #131519;
-  --studio-raised: #1b1e24;
-  --studio-overlay: #22262e;
+  /* Surfaces, lightest to warmest */
+  --studio-alabaster: #faf8f5;
+  --studio-white: #ffffff;
+  --studio-stone: #f2efe9;
 
-  --background: #0b0c0e;
-  --surface: #131519;
-  --surface-muted: #1b1e24;
-  --surface-raised: #1b1e24;
+  --background: #faf8f5;
+  --surface: #ffffff;
+  --surface-muted: #f2efe9;
+  --surface-raised: #faf8f5;
 
-  /* Hairline borders: white at 10% is the studio's signature edge. */
-  --border: rgb(255 255 255 / 0.1);
-  --border-strong: rgb(255 255 255 / 0.18);
+  /* Architectural hairlines: warm, never grey-blue. */
+  --border: #e7e2da;
+  --border-strong: #d6cfc3;
 
-  /* Warm off-white text, never pure #fff. */
-  --foreground: #f2efe9;
-  --muted-foreground: #9c968b;
+  /* Deep espresso text, muted taupe for secondary copy. */
+  --foreground: #181715;
+  --muted-foreground: #6b665e;
 
-  /* Brushed brass / warm sand accent. */
-  --primary: #c8a96a;
-  --primary-foreground: #0b0c0e;
-  --accent: #c8a96a;
-  --accent-foreground: #0b0c0e;
-  --accent-soft: rgb(200 169 106 / 0.14);
+  /* Terracotta / warm bronze: the single accent. */
+  --primary: #a67c52;
+  --primary-foreground: #ffffff;
+  --accent: #a67c52;
+  --accent-foreground: #ffffff;
+  --accent-soft: rgb(166 124 82 / 0.1);
 
-  --success: #7fb069;
-  --warning: #d9a441;
-  --danger: #d97066;
+  /* Forest sage for positive / ready states. */
+  --success: #2e5b46;
+  --warning: #a8792c;
+  --danger: #a8442f;
 
   /* Canvas / plan drawing */
-  --plan-floor: #1b1e24;
-  --plan-wall: #c8a96a;
-  --plan-item: #c8a96a;
-  --plan-item-soft: #6b6354;
+  --plan-floor: #f2efe9;
+  --plan-wall: #a67c52;
+  --plan-item: #a67c52;
+  --plan-item-soft: #cbb79c;
 }
 
 @theme inline {
@@ -85,11 +88,20 @@
   --color-warning: var(--warning);
   --color-danger: var(--danger);
 
+  /*
+   * The first entry of each stack is the `next/font` variable injected by
+   * `layout.tsx`; the literal families behind it are the offline fallbacks, so
+   * the hierarchy survives a build with no network.
+   */
   --font-sans:
-    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
-    sans-serif;
+    var(--font-sans-family), ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    "Helvetica Neue", Arial, sans-serif;
+  --font-serif:
+    var(--font-editorial-family), "Cormorant Garamond", Georgia, "Times New Roman",
+    serif;
   --font-mono:
-    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    var(--font-mono-family), ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
 
   --radius-studio: 0.75rem;
 }
@@ -108,30 +120,42 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-/* Technical figures: dimensions, areas, hex codes, model names. */
+/*
+ * Technical figures: dimensions, areas, hex codes, model names.
+ * Tabular numerals keep columns aligned; the mono face is the only place where
+ * a mechanical texture belongs in this design.
+ */
 .font-technical {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
 }
 
-/* Editorial headline treatment for the hero and section titles. */
+/* Editorial headline treatment: serif face, tight tracking, balanced wrapping. */
 .font-editorial {
-  letter-spacing: -0.035em;
+  font-family: var(--font-serif);
+  font-weight: 500;
+  letter-spacing: -0.015em;
   text-wrap: balance;
 }
 
-/* A very subtle vignette so large dark areas are not flat. */
+/*
+ * A very faint warm wash that keeps large alabaster areas from looking flat.
+ * Two soft brown-tinted pools, no visible bands.
+ */
 .studio-vignette {
   background-image:
-    radial-gradient(
-      ellipse 80% 60% at 50% 0%,
-      rgb(200 169 106 / 0.06),
-      transparent 70%
-    ),
-    radial-gradient(ellipse 60% 50% at 100% 100%, rgb(255 255 255 / 0.03), transparent 70%);
+    radial-gradient(ellipse 70% 50% at 15% 0%, rgb(166 124 82 / 0.05), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 95% 10%, rgb(46 91 70 / 0.035), transparent 70%);
+}
+
+/* Fine paper grain for hero-scale surfaces; invisible at small sizes. */
+.paper-texture {
+  background-image: radial-gradient(rgb(24 23 21 / 0.035) 1px, transparent 1px);
+  background-size: 4px 4px;
 }
 
 /* Pulsing sweep used by the scanning overlay while a render is in flight. */
@@ -162,16 +186,32 @@ body {
   animation: studio-shimmer 1.8s ease-in-out infinite;
 }
 
+/* Slow, restrained reveal for photographic cards. */
+@keyframes gallery-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.gallery-rise {
+  animation: gallery-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 :focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
   border-radius: 4px;
 }
 
-/* Custom scrollbars inside the inspector keep the dark surface clean. */
+/* Custom scrollbars inside the inspector: a stone thumb on alabaster. */
 .studio-scroll {
   scrollbar-width: thin;
-  scrollbar-color: rgb(255 255 255 / 0.16) transparent;
+  scrollbar-color: rgb(24 23 21 / 0.16) transparent;
 }
 
 .studio-scroll::-webkit-scrollbar {
@@ -179,8 +219,18 @@ body {
 }
 
 .studio-scroll::-webkit-scrollbar-thumb {
-  background: rgb(255 255 255 / 0.16);
+  background: rgb(24 23 21 / 0.16);
   border-radius: 999px;
+}
+
+.studio-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgb(24 23 21 / 0.28);
+}
+
+/* Crisp selection colour, matching the bronze accent at low opacity. */
+::selection {
+  background: rgb(166 124 82 / 0.22);
+  color: var(--foreground);
 }
 
 @media (prefers-reduced-motion: reduce) {

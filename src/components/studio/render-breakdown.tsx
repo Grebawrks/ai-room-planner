@@ -9,9 +9,9 @@ import type { RoomProjectContent, SpatialNote } from "@/types/architecture";
 import type { GeneratedRender } from "@/types/studio";
 
 const SEVERITY_STYLES: Record<SpatialNote["severity"], string> = {
-  error: "border-danger/40 bg-danger/10 text-danger",
-  warning: "border-warning/40 bg-warning/10 text-warning",
-  info: "border-border-subtle bg-surface-raised text-muted-foreground",
+  error: "border-danger/30 bg-danger/8 text-danger",
+  warning: "border-warning/30 bg-warning/8 text-warning",
+  info: "border-border-subtle bg-surface-muted text-muted-foreground",
 };
 
 const SEVERITY_ICONS = {
@@ -37,18 +37,18 @@ export function RenderBreakdown({ render, content }: RenderBreakdownProps) {
   const notes = runSpatialChecks(content);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       {/* Palette */}
       <section className="flex flex-col gap-2">
-        <h3 className="text-muted-foreground font-mono text-[10px] tracking-[0.14em] uppercase">
+        <h3 className="text-muted-foreground font-mono text-[9px] tracking-[0.18em] uppercase">
           Palette
         </h3>
-        <ul className="flex flex-wrap gap-1.5">
+        <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
           {style.palette.map((swatch) => (
             <li key={swatch.hex} className="flex items-center gap-1.5">
               <span
                 aria-hidden="true"
-                className="border-border-subtle size-5 rounded border"
+                className="border-border-subtle size-4 rounded-full border"
                 style={{ backgroundColor: swatch.hex }}
               />
               <span className="text-muted-foreground font-technical text-[10px]">
@@ -61,7 +61,7 @@ export function RenderBreakdown({ render, content }: RenderBreakdownProps) {
 
       {/* Materials */}
       <section className="flex flex-col gap-1.5">
-        <h3 className="text-muted-foreground font-mono text-[10px] tracking-[0.14em] uppercase">
+        <h3 className="text-muted-foreground font-mono text-[9px] tracking-[0.18em] uppercase">
           Signature materials
         </h3>
         <p className="text-xs leading-relaxed">{style.signatureMaterials.join(" · ")}</p>
@@ -73,7 +73,7 @@ export function RenderBreakdown({ render, content }: RenderBreakdownProps) {
       {/* AI notes */}
       {render.notes.length > 0 ? (
         <section className="flex flex-col gap-1.5">
-          <h3 className="text-muted-foreground font-mono text-[10px] tracking-[0.14em] uppercase">
+          <h3 className="text-muted-foreground font-mono text-[9px] tracking-[0.18em] uppercase">
             Design notes
           </h3>
           <p className="text-muted-foreground text-[11px] leading-relaxed">{render.notes}</p>
@@ -82,7 +82,7 @@ export function RenderBreakdown({ render, content }: RenderBreakdownProps) {
 
       {/* Spatial checks */}
       <section className="flex flex-col gap-2">
-        <h3 className="text-muted-foreground font-mono text-[10px] tracking-[0.14em] uppercase">
+        <h3 className="text-muted-foreground font-mono text-[9px] tracking-[0.18em] uppercase">
           Spatial checks
         </h3>
 
@@ -100,7 +100,7 @@ export function RenderBreakdown({ render, content }: RenderBreakdownProps) {
                 <li
                   key={note.id}
                   className={cn(
-                    "flex items-start gap-1.5 rounded border px-2 py-1.5 text-[10px] leading-relaxed",
+                    "flex items-start gap-1.5 rounded-md border px-2.5 py-2 text-[10px] leading-relaxed",
                     SEVERITY_STYLES[note.severity],
                   )}
                 >
@@ -116,7 +116,7 @@ export function RenderBreakdown({ render, content }: RenderBreakdownProps) {
       </section>
 
       {/* Technical footer */}
-      <p className="text-muted-foreground/70 border-border-subtle border-t pt-2 font-mono text-[10px]">
+      <p className="text-muted-foreground/80 border-border-subtle border-t pt-2.5 font-mono text-[10px]">
         {render.model} · {render.mode} · {render.intensity}
         {render.structureLock ? " · structure locked" : ""}
       </p>

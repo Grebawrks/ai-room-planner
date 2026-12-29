@@ -26,7 +26,13 @@ import type { RoomTypeId, StyleId } from "@/types/architecture";
 type RoomTypeFilter = RoomTypeId | "all";
 type StyleFilter = StyleId | "all";
 
-/** My Projects dashboard, styled for the dark studio. */
+/**
+ * My Projects dashboard, styled as a gallery index.
+ *
+ * Each card is a mounted print: photograph first, then a caption block with the
+ * numbers. The stat strip is deliberately plain — a spreadsheet header, not a
+ * dashboard of coloured tiles.
+ */
 export function ProjectsDashboard() {
   const { projects, source, isLoading, error, remove } = useProjectsData();
 
@@ -77,19 +83,19 @@ export function ProjectsDashboard() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center gap-2 py-20">
-        <Loader2 aria-hidden="true" className="text-muted-foreground size-4 animate-spin" />
+      <div className="flex items-center justify-center gap-2 py-24">
+        <Loader2 aria-hidden="true" className="text-primary size-4 animate-spin" />
         <p className="text-muted-foreground font-mono text-xs">Loading projects…</p>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       {error ? (
         <p
           role="alert"
-          className="border-danger/40 bg-danger/10 text-danger flex items-start gap-2 rounded-lg border p-3 text-xs"
+          className="border-danger/30 bg-danger/8 text-danger flex items-start gap-2 rounded-xl border p-3.5 text-xs"
         >
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
           {error}
@@ -99,7 +105,7 @@ export function ProjectsDashboard() {
       {deleteError ? (
         <p
           role="alert"
-          className="border-danger/40 bg-danger/10 text-danger flex items-start gap-2 rounded-lg border p-3 text-xs"
+          className="border-danger/30 bg-danger/8 text-danger flex items-start gap-2 rounded-xl border p-3.5 text-xs"
         >
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
           {deleteError}
@@ -107,23 +113,23 @@ export function ProjectsDashboard() {
       ) : null}
 
       {/* Summary */}
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <dl className="border-border-subtle bg-surface grid grid-cols-2 gap-px overflow-hidden rounded-xl border sm:grid-cols-4">
         <Stat label="Saved" value={String(draftCount)} />
         <Stat label="Demos" value={String(demoCount)} />
         <Stat label="Showing" value={String(filtered.length)} />
-        <div className="border-border-subtle bg-surface rounded-lg border p-3">
-          <dt className="text-muted-foreground font-mono text-[10px] tracking-wide uppercase">
+        <div className="bg-surface p-4">
+          <dt className="text-muted-foreground font-mono text-[9px] tracking-[0.16em] uppercase">
             Storage
           </dt>
           <dd className="flex items-center gap-1.5 text-sm font-medium">
             {source === "cloud" ? (
               <>
-                <Cloud aria-hidden="true" className="size-3.5" />
+                <Cloud aria-hidden="true" className="text-primary size-3.5" />
                 Cloud
               </>
             ) : (
               <>
-                <HardDrive aria-hidden="true" className="size-3.5" />
+                <HardDrive aria-hidden="true" className="text-primary size-3.5" />
                 Browser
               </>
             )}
@@ -132,9 +138,9 @@ export function ProjectsDashboard() {
       </dl>
 
       {/* Toolbar */}
-      <div className="border-border-subtle bg-surface flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:items-end">
-        <div className="flex flex-1 flex-col gap-1">
-          <label htmlFor="project-search" className="text-[10px] font-medium">
+      <div className="border-border-subtle bg-surface flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-end">
+        <div className="flex flex-1 flex-col gap-1.5">
+          <label htmlFor="project-search" className="text-[11px] font-medium">
             Search
           </label>
           <div className="relative">
@@ -147,20 +153,20 @@ export function ProjectsDashboard() {
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Search by name"
-              className="h-8 pl-8 text-xs"
+              className="h-9 pl-8 text-xs"
             />
           </div>
         </div>
 
-        <div className="flex flex-col gap-1 sm:w-40">
-          <label htmlFor="room-type-filter" className="text-[10px] font-medium">
+        <div className="flex flex-col gap-1.5 sm:w-40">
+          <label htmlFor="room-type-filter" className="text-[11px] font-medium">
             Room
           </label>
           <Select
             id="room-type-filter"
             value={roomTypeFilter}
             onChange={(event) => setRoomTypeFilter(event.target.value as RoomTypeFilter)}
-            className="h-8 text-xs"
+            className="h-9 text-xs"
           >
             <option value="all">All rooms</option>
             {ROOM_TYPES.map((type) => (
@@ -171,15 +177,15 @@ export function ProjectsDashboard() {
           </Select>
         </div>
 
-        <div className="flex flex-col gap-1 sm:w-40">
-          <label htmlFor="style-filter" className="text-[10px] font-medium">
+        <div className="flex flex-col gap-1.5 sm:w-40">
+          <label htmlFor="style-filter" className="text-[11px] font-medium">
             Style
           </label>
           <Select
             id="style-filter"
             value={styleFilter}
             onChange={(event) => setStyleFilter(event.target.value as StyleFilter)}
-            className="h-8 text-xs"
+            className="h-9 text-xs"
           >
             <option value="all">All styles</option>
             {INTERIOR_STYLES.map((style) => (
@@ -190,12 +196,7 @@ export function ProjectsDashboard() {
           </Select>
         </div>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={clearFilters}
-          disabled={!hasActiveFilters}
-        >
+        <Button variant="ghost" size="sm" onClick={clearFilters} disabled={!hasActiveFilters}>
           <FilterX aria-hidden="true" className="size-3.5" />
           Clear
         </Button>
@@ -225,7 +226,7 @@ export function ProjectsDashboard() {
           }
         />
       ) : (
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((project) => {
             const roomType = getRoomType(project.roomType);
             const style = getInteriorStyle(project.style.styleId);
@@ -239,7 +240,7 @@ export function ProjectsDashboard() {
 
             return (
               <li key={project.id}>
-                <article className="border-border-subtle bg-surface hover:border-white/20 flex h-full flex-col overflow-hidden rounded-xl border transition-colors">
+                <article className="border-border-subtle bg-surface hover:border-border-strong flex h-full flex-col overflow-hidden rounded-2xl border transition-all duration-200 hover:shadow-[0_16px_40px_-24px_rgb(24_23_21/0.28)]">
                   {latestRender?.dataUrl ? (
                     <Link href={`/projects/${project.id}`} className="block">
                       <BeforeAfterSlider
@@ -250,11 +251,25 @@ export function ProjectsDashboard() {
                         className="rounded-none border-0 border-b"
                       />
                     </Link>
-                  ) : null}
+                  ) : (
+                    // No render yet: show the style photograph, not an empty box.
+                    <Link
+                      href={`/projects/${project.id}`}
+                      className="bg-surface-muted block aspect-[3/2] overflow-hidden"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element -- local static photo */}
+                      <img
+                        src={style.previewSrc}
+                        alt={style.previewAlt}
+                        loading="lazy"
+                        className="size-full object-cover"
+                      />
+                    </Link>
+                  )}
 
-                  <div className="flex flex-1 flex-col gap-2 p-4">
+                  <div className="flex flex-1 flex-col gap-2.5 p-5">
                     <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-sm leading-snug font-semibold">
+                      <h3 className="font-editorial text-lg leading-snug font-medium">
                         <Link
                           href={`/projects/${project.id}`}
                           className="hover:text-primary transition-colors"
@@ -264,9 +279,9 @@ export function ProjectsDashboard() {
                       </h3>
                       <span
                         className={cn(
-                          "shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9px] tracking-wide uppercase",
+                          "shrink-0 rounded-full border px-2 py-0.5 font-mono text-[9px] tracking-[0.12em] uppercase",
                           isDraft
-                            ? "border-primary/40 bg-primary/10 text-primary"
+                            ? "border-primary/30 bg-accent-soft text-primary"
                             : "border-border-subtle bg-surface-muted text-muted-foreground",
                         )}
                       >
@@ -278,7 +293,7 @@ export function ProjectsDashboard() {
                       {roomType.label} · {style.label}
                     </p>
 
-                    <dl className="flex gap-4 font-mono text-[10px]">
+                    <dl className="border-border-subtle flex gap-5 border-t pt-2.5 font-mono text-[10px]">
                       <div>
                         <dt className="text-muted-foreground">size</dt>
                         <dd className="font-medium">
@@ -302,14 +317,14 @@ export function ProjectsDashboard() {
                         <span
                           key={swatch.hex}
                           title={`${swatch.name} ${swatch.hex}`}
-                          className="border-border-subtle size-3.5 rounded-sm border"
+                          className="border-border-subtle size-3.5 rounded-full border"
                           style={{ backgroundColor: swatch.hex }}
                         />
                       ))}
                     </div>
                   </div>
 
-                  <div className="border-border-subtle flex items-center justify-between gap-2 border-t px-4 py-2">
+                  <div className="border-border-subtle flex items-center justify-between gap-2 border-t px-5 py-2.5">
                     <ButtonLink href={`/projects/${project.id}`} variant="secondary" size="sm">
                       Open
                     </ButtonLink>
@@ -362,11 +377,11 @@ export function ProjectsDashboard() {
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="border-border-subtle bg-surface rounded-lg border p-3">
-      <dt className="text-muted-foreground font-mono text-[10px] tracking-wide uppercase">
+    <div className="bg-surface p-4">
+      <dt className="text-muted-foreground font-mono text-[9px] tracking-[0.16em] uppercase">
         {label}
       </dt>
-      <dd className="font-technical text-lg font-semibold">{value}</dd>
+      <dd className="font-technical text-xl font-medium">{value}</dd>
     </div>
   );
 }
@@ -381,9 +396,9 @@ function EmptyState({
   action: React.ReactNode;
 }) {
   return (
-    <div className="border-border-subtle bg-surface flex flex-col items-center gap-2.5 rounded-xl border border-dashed px-6 py-16 text-center">
-      <h3 className="text-sm font-semibold">{title}</h3>
-      <p className="text-muted-foreground max-w-sm text-xs">{description}</p>
+    <div className="border-border-strong flex flex-col items-center gap-3 rounded-2xl border border-dashed px-6 py-20 text-center">
+      <h3 className="font-editorial text-xl font-medium">{title}</h3>
+      <p className="text-muted-foreground max-w-sm text-xs leading-relaxed">{description}</p>
       {action}
     </div>
   );

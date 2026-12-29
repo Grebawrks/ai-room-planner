@@ -5,12 +5,13 @@ import { cn } from "@/lib/utils";
 /**
  * Form primitives.
  *
- * Dark inputs need a visible resting edge and a warm focus ring, otherwise they
- * disappear into the panel behind them.
+ * On paper, a field needs a visible resting edge: a white input on a white card
+ * disappears. The border is a warm stone hairline and the focus ring is bronze,
+ * so the control never relies on a shadow to be findable.
  */
 
 const FIELD_BASE =
-  "h-10 w-full rounded-lg border border-border-subtle bg-background/60 px-3 text-sm text-foreground placeholder:text-muted-foreground/60 transition-colors hover:border-white/20 focus-visible:border-primary focus-visible:outline-none disabled:opacity-50";
+  "h-10 w-full rounded-lg border border-border-strong bg-surface px-3 text-sm text-foreground placeholder:text-muted-foreground/60 transition-colors hover:border-[#C4BBA9] focus-visible:border-primary focus-visible:outline-none disabled:opacity-50";
 
 export function Input({ className, ...props }: ComponentProps<"input">) {
   return <input className={cn(FIELD_BASE, className)} {...props} />;
@@ -102,17 +103,15 @@ export function Switch({ id, checked, onCheckedChange, label, description }: Swi
         className={cn(
           "relative mt-0.5 h-5 w-9 shrink-0 rounded-full border transition-colors",
           checked
-            ? "border-primary/50 bg-primary/90"
-            : "border-border-strong bg-white/10 hover:bg-white/15",
+            ? "border-primary/50 bg-primary"
+            : "border-border-strong bg-[#E2DCD2] hover:bg-[#D6CEC2]",
         )}
       >
         <span
           aria-hidden="true"
           className={cn(
-            "absolute top-0.5 size-3.5 rounded-full transition-transform",
-            checked
-              ? "translate-x-[18px] bg-primary-foreground"
-              : "translate-x-0.5 bg-white/70",
+            "absolute top-0.5 size-3.5 rounded-full bg-white shadow-[0_1px_2px_rgb(24_23_21/0.2)] transition-transform",
+            checked ? "translate-x-[18px]" : "translate-x-0.5",
           )}
         />
       </button>

@@ -33,6 +33,10 @@ export interface BeforeAfterSliderProps {
  * separate mouse/touch handlers so a drag continues correctly when the pointer
  * leaves the element, and the geometry itself lives in `lib/studio/slider.ts`
  * where it is unit tested.
+ *
+ * The chrome is deliberately minimal so the photographs carry the comparison:
+ * a hairline bronze divider, a white porcelain handle with a soft shadow, and
+ * translucent labels that stay legible over both bright and dark interiors.
  */
 export function BeforeAfterSlider({
   beforeSrc,
@@ -111,7 +115,7 @@ export function BeforeAfterSlider({
   return (
     <div
       className={cn(
-        "group relative overflow-hidden rounded-xl border border-border-subtle bg-background select-none",
+        "group border-border-subtle bg-surface-muted relative overflow-hidden rounded-xl border select-none",
         className,
       )}
     >
@@ -125,7 +129,7 @@ export function BeforeAfterSlider({
       >
         {/* Before layer (always underneath) */}
         {layers.showBefore ? (
-          // eslint-disable-next-line @next/next/no-img-element -- data URL, never a remote asset
+          // eslint-disable-next-line @next/next/no-img-element -- local photo, never a remote asset
           <img
             src={beforeSrc}
             alt={beforeAlt}
@@ -135,7 +139,7 @@ export function BeforeAfterSlider({
         ) : null}
 
         {/* After layer, clipped from the left at the handle */}
-        {/* eslint-disable-next-line @next/next/no-img-element -- data URL, never a remote asset */}
+        {/* eslint-disable-next-line @next/next/no-img-element -- local photo, never a remote asset */}
         <img
           src={afterSrc}
           alt={afterAlt}
@@ -149,7 +153,7 @@ export function BeforeAfterSlider({
         {/* Handle */}
         {layers.showHandle ? (
           <div
-            className="pointer-events-none absolute inset-y-0 z-10 w-px bg-primary/90"
+            className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-primary/90 shadow-[0_0_0_1px_rgb(255_255_255/0.5)]"
             style={{ left: `${percent}%` }}
           >
             <div
@@ -164,8 +168,8 @@ export function BeforeAfterSlider({
               onKeyDown={handleKeyDown}
               className={cn(
                 "pointer-events-auto absolute top-1/2 left-1/2 grid size-10 -translate-x-1/2 -translate-y-1/2",
-                "place-items-center rounded-full border border-primary/60 bg-background/90 backdrop-blur",
-                "shadow-[0_2px_16px_rgb(0_0_0/0.6)] transition-transform",
+                "place-items-center rounded-full border border-white/70 bg-white/95 backdrop-blur",
+                "shadow-[0_2px_12px_rgb(24_23_21/0.3)] transition-transform",
                 "hover:scale-105 focus-visible:scale-105",
               )}
             >
@@ -178,13 +182,13 @@ export function BeforeAfterSlider({
 
         {/* Labels */}
         {!compact && layers.showBefore ? (
-          <span className="pointer-events-none absolute top-3 left-3 rounded border border-white/10 bg-black/55 px-2 py-0.5 font-mono text-[10px] tracking-[0.14em] text-white/80 uppercase backdrop-blur">
+          <span className="text-foreground pointer-events-none absolute top-3 left-3 rounded-full border border-white/50 bg-white/85 px-2.5 py-1 font-mono text-[9px] tracking-[0.16em] uppercase backdrop-blur">
             Before
           </span>
         ) : null}
 
         {!compact ? (
-          <span className="pointer-events-none absolute top-3 right-3 rounded border border-primary/30 bg-black/55 px-2 py-0.5 font-mono text-[10px] tracking-[0.14em] text-primary uppercase backdrop-blur">
+          <span className="pointer-events-none absolute top-3 right-3 rounded-full border border-white/25 bg-[#181715]/70 px-2.5 py-1 font-mono text-[9px] tracking-[0.16em] text-white uppercase backdrop-blur">
             After
           </span>
         ) : null}

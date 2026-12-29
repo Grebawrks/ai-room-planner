@@ -48,6 +48,10 @@ function setupHint(mode: AiBackendMode): { variable: string; message: string } {
  * state, so it renders as a calm amber hint rather than an error. The pill names
  * both the active provider and the model, because "which model produced this
  * render" is the first question after a disappointing result.
+ *
+ * Phase 5B changed only the palette: forest sage for ready, warm amber for
+ * setup, terracotta for a failed status. The behaviour and the labels the AI
+ * phases depend on are untouched.
  */
 export function StatusPill({ className }: { className?: string }) {
   const [status, setStatus] = useState<AiStatus | null>(null);
@@ -77,7 +81,7 @@ export function StatusPill({ className }: { className?: string }) {
     return (
       <span
         className={cn(
-          "border-border-subtle bg-surface text-muted-foreground inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-wide uppercase",
+          "border-border-subtle bg-surface text-muted-foreground inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-[0.1em] uppercase",
           className,
         )}
       >
@@ -91,7 +95,7 @@ export function StatusPill({ className }: { className?: string }) {
     return (
       <span
         className={cn(
-          "border-danger/40 bg-danger/10 text-danger inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-wide uppercase",
+          "border-danger/30 bg-danger/8 text-danger inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-[0.1em] uppercase",
           className,
         )}
       >
@@ -105,7 +109,7 @@ export function StatusPill({ className }: { className?: string }) {
     return (
       <span
         className={cn(
-          "border-success/40 bg-success/10 text-success inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-wide uppercase",
+          "border-success/30 bg-success/8 text-success inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-[0.1em] uppercase",
           className,
         )}
         title={`Provider: ${status.provider} · Backend: ${modeLabel(status.mode)} · Model: ${status.model}`}
@@ -122,7 +126,7 @@ export function StatusPill({ className }: { className?: string }) {
   return (
     <span
       className={cn(
-        "border-warning/40 bg-warning/10 text-warning inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-wide uppercase",
+        "border-warning/30 bg-warning/8 text-warning inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-[0.1em] uppercase",
         className,
       )}
       title={hint.message}

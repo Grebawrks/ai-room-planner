@@ -17,38 +17,46 @@ const LISTS = [
   },
 ];
 
+/**
+ * Footer as a colophon.
+ *
+ * Generous top space, one hairline, three quiet columns: the page ends the way a
+ * printed catalogue ends, with credits rather than another call to action.
+ */
 export function SiteFooter() {
   return (
     <footer className="border-border-subtle mt-auto border-t">
-      <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-8 px-4 py-10 sm:px-6 md:flex-row md:justify-between">
-        <div className="flex max-w-md flex-col gap-2">
-          <div className="flex items-center gap-2">
+      <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-10 px-5 py-14 sm:px-8 md:flex-row md:justify-between">
+        <div className="flex max-w-sm flex-col gap-3">
+          <div className="flex items-center gap-2.5">
             <span
               aria-hidden="true"
-              className="border-primary/40 bg-primary/10 text-primary grid size-6 place-items-center rounded border font-mono text-[10px] font-bold"
+              className="border-primary/35 text-primary grid size-7 place-items-center rounded border font-editorial text-[11px] leading-none font-semibold"
             >
               AR
             </span>
-            <span className="text-sm font-semibold tracking-tight">AI Room Planner</span>
+            <span className="font-editorial text-base font-medium tracking-tight">
+              AI Room Planner
+            </span>
           </div>
-          <p className="text-muted-foreground text-xs leading-relaxed">
+          <p className="text-muted-foreground text-[13px] leading-relaxed">
             Architecture-first interior visualisation. Structure is preserved; only the
             interior changes. Renders are a design starting point, not a construction
             document.
           </p>
         </div>
 
-        <div className="flex gap-12">
+        <div className="flex gap-14">
           {LISTS.map((list) => (
-            <div key={list.title} className="flex flex-col gap-2">
-              <p className="text-muted-foreground font-mono text-[10px] tracking-[0.14em] uppercase">
+            <div key={list.title} className="flex flex-col gap-2.5">
+              <p className="text-muted-foreground font-mono text-[9px] tracking-[0.18em] uppercase">
                 {list.title}
               </p>
               {list.links.map((link) => (
                 <Link
                   key={link.href}
                   href={link.href}
-                  className="text-muted-foreground hover:text-foreground text-xs transition-colors"
+                  className="text-muted-foreground hover:text-foreground text-[13px] transition-colors"
                 >
                   {link.label}
                 </Link>
@@ -59,8 +67,8 @@ export function SiteFooter() {
       </div>
 
       <div className="border-border-subtle border-t">
-        <div className="text-muted-foreground mx-auto flex w-full max-w-[1600px] flex-col gap-1 px-4 py-4 font-mono text-[10px] sm:flex-row sm:justify-between sm:px-6">
-          <span>AI Room Planner &middot; architectural studio</span>
+        <div className="text-muted-foreground mx-auto flex w-full max-w-[1600px] flex-col gap-1.5 px-5 py-5 font-mono text-[10px] sm:flex-row sm:justify-between sm:px-8">
+          <span>AI Room Planner · architectural studio</span>
           <span>All measurements in metres</span>
         </div>
       </div>

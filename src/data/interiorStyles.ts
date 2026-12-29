@@ -29,6 +29,16 @@ export interface InteriorStyle {
   bestFor: readonly RoomTypeId[];
   /** Keywords appended verbatim to the generation prompt. */
   promptKeywords: readonly string[];
+  /**
+   * Local editorial photograph of a room in this style, from `public/styles/`.
+   *
+   * Same-origin on purpose: the style cards and the Studio thumbnail grid are
+   * both image-heavy, and a broken remote link would leave a hole in a page
+   * whose whole argument is visual.
+   */
+  previewSrc: string;
+  /** Alt text describing the photograph, for screen readers and failed loads. */
+  previewAlt: string;
 }
 
 export const INTERIOR_STYLES: readonly InteriorStyle[] = [
@@ -56,6 +66,8 @@ export const INTERIOR_STYLES: readonly InteriorStyle[] = [
       "neutral palette with one accent",
       "architectural photography",
     ],
+    previewSrc: "/styles/modern.jpg",
+    previewAlt: "Modern living room with clean lines, neutral base and one bold accent",
   },
   {
     id: "minimalist",
@@ -80,6 +92,8 @@ export const INTERIOR_STYLES: readonly InteriorStyle[] = [
       "monochrome palette",
       "soft diffused light",
     ],
+    previewSrc: "/styles/minimalist.jpg",
+    previewAlt: "Minimalist room with uninterrupted surfaces and generous empty space",
   },
   {
     id: "scandinavian",
@@ -105,6 +119,8 @@ export const INTERIOR_STYLES: readonly InteriorStyle[] = [
       "hygge",
       "natural daylight",
     ],
+    previewSrc: "/styles/scandinavian.jpg",
+    previewAlt: "Scandinavian interior with light oak, wool textiles and bright daylight",
   },
   {
     id: "industrial",
@@ -130,6 +146,8 @@ export const INTERIOR_STYLES: readonly InteriorStyle[] = [
       "reclaimed timber",
       "visible ducting and conduit",
     ],
+    previewSrc: "/styles/industrial.jpg",
+    previewAlt: "Industrial loft with exposed brick, raw concrete and black steel framing",
   },
   {
     id: "luxury",
@@ -155,6 +173,8 @@ export const INTERIOR_STYLES: readonly InteriorStyle[] = [
       "velvet upholstery",
       "layered warm lighting",
     ],
+    previewSrc: "/styles/luxury.jpg",
+    previewAlt: "Luxury interior with honed stone, velvet upholstery and brushed brass details",
   },
   {
     id: "classic",
@@ -180,6 +200,8 @@ export const INTERIOR_STYLES: readonly InteriorStyle[] = [
       "patterned textiles",
       "warm traditional lighting",
     ],
+    previewSrc: "/styles/classic.jpg",
+    previewAlt: "Classic room with wall panelling, cornices and symmetrical furniture",
   },
   {
     id: "japandi",
@@ -205,6 +227,8 @@ export const INTERIOR_STYLES: readonly InteriorStyle[] = [
       "paper lantern lighting",
       "calm muted palette",
     ],
+    previewSrc: "/styles/japandi.jpg",
+    previewAlt: "Japandi room with low smoked-oak furniture, rattan and paper lighting",
   },
 ];
 

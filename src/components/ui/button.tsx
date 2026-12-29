@@ -9,16 +9,24 @@ type ButtonSize = "sm" | "md" | "lg";
 const BASE =
   "inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap transition-all duration-150 disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2";
 
+/**
+ * Button recipes for the light gallery theme.
+ *
+ * On alabaster, elevation comes from a hairline border plus an almost invisible
+ * shadow, not from a glow. The bronze fill is the only saturated surface in the
+ * app, so it is reserved for the one action each screen wants you to take.
+ */
 const VARIANTS: Record<ButtonVariant, string> = {
-  // Brass fill: the studio's only saturated surface.
   primary:
-    "bg-primary text-primary-foreground hover:brightness-110 active:brightness-95 shadow-[0_1px_0_0_rgb(255_255_255/0.16)_inset]",
-  accent: "bg-accent-soft text-primary border border-primary/30 hover:bg-primary/20",
+    "bg-primary text-primary-foreground hover:bg-[#966E47] active:bg-[#87633F] shadow-[0_1px_2px_rgb(24_23_21/0.12)]",
+  accent:
+    "bg-accent-soft text-primary border border-primary/25 hover:bg-primary/15 hover:border-primary/40",
+  // White card on alabaster: the border does the separating, not a shadow.
   secondary:
-    "border border-border-strong bg-surface text-foreground hover:bg-surface-raised hover:border-white/25",
-  ghost: "text-muted-foreground hover:bg-white/5 hover:text-foreground",
+    "border border-border-strong bg-surface text-foreground hover:bg-surface-muted hover:border-[#C4BBA9] shadow-[0_1px_2px_rgb(24_23_21/0.04)]",
+  ghost: "text-muted-foreground hover:bg-[#EFEBE3] hover:text-foreground",
   danger:
-    "border border-danger/40 bg-danger/10 text-danger hover:bg-danger/20 hover:border-danger/60",
+    "border border-danger/30 bg-danger/8 text-danger hover:bg-danger/15 hover:border-danger/50",
 };
 
 const SIZES: Record<ButtonSize, string> = {

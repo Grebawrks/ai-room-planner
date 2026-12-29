@@ -10,51 +10,84 @@ export const metadata: Metadata = {
   description: "Create an account to save room projects to the cloud.",
 };
 
+/**
+ * Registration, in the same two-column gallery arrangement as sign in.
+ *
+ * The photographic panel uses a different style image so the pair does not read
+ * as the same screen twice.
+ */
 export default function RegisterPage() {
   const configured = isSupabaseConfigured();
 
   return (
-    <main className="studio-vignette flex min-h-[calc(100vh-3.5rem)] items-center justify-center px-4 py-12">
-      <div className="flex w-full max-w-sm flex-col gap-5">
-        <div className="flex flex-col gap-1">
-          <p className="text-muted-foreground font-mono text-[10px] tracking-[0.18em] uppercase">
-            Account
-          </p>
-          <h1 className="font-editorial text-2xl font-semibold">Create account</h1>
-          <p className="text-muted-foreground text-xs">
-            An account keeps your projects and reference photos in the cloud.
-          </p>
-        </div>
-
-        {!configured ? (
-          <div className="border-warning/40 bg-warning/5 text-warning rounded-lg border px-3 py-2.5 text-[11px] leading-relaxed">
-            <p className="font-medium">Cloud accounts are not configured.</p>
-            <p className="mt-1 opacity-90">
-              Add your Supabase keys to <code className="font-mono">.env.local</code> to
-              enable registration.
+    <main className="flex min-h-[calc(100vh-4rem)] items-center justify-center px-5 py-14 sm:px-8">
+      <div className="grid w-full max-w-4xl overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-[0_1px_2px_rgb(24_23_21/0.04)] lg:grid-cols-[1fr_1fr]">
+        {/* Photographic half */}
+        <div className="bg-surface-muted relative hidden min-h-[30rem] lg:block">
+          {/* eslint-disable-next-line @next/next/no-img-element -- local static photo */}
+          <img
+            src="/styles/japandi.jpg"
+            alt="Calm Japandi interior with low oak furniture and paper lighting"
+            className="absolute inset-0 size-full object-cover"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-t from-[#181715]/75 via-[#181715]/15 to-transparent"
+          />
+          <div className="absolute inset-x-0 bottom-0 flex flex-col gap-2 p-8">
+            <p className="font-mono text-[9px] tracking-[0.2em] text-white/70 uppercase">
+              New account
+            </p>
+            <p className="font-editorial text-2xl leading-tight font-medium text-white">
+              Seven styles, real dimensions, one locked structure.
             </p>
           </div>
-        ) : null}
+        </div>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>New account</CardTitle>
-            <CardDescription>
-              If email confirmation is enabled in Supabase you will receive a link to click
-              before your first sign in.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="pt-4">
-            <AuthForm mode="signup" />
-          </CardContent>
-        </Card>
+        {/* Form half */}
+        <div className="flex flex-col gap-6 p-7 sm:p-10">
+          <div className="flex flex-col gap-2">
+            <p className="text-muted-foreground font-mono text-[9px] tracking-[0.2em] uppercase">
+              Account
+            </p>
+            <h1 className="font-editorial text-3xl font-medium tracking-tight">
+              Create account
+            </h1>
+            <p className="text-muted-foreground text-[13px] leading-relaxed">
+              An account keeps your projects and reference photos in the cloud.
+            </p>
+          </div>
 
-        <p className="text-muted-foreground text-center text-[11px]">
-          <Link href="/designer" className="hover:text-foreground underline">
-            Continue without an account
-          </Link>{" "}
-          &middot; projects stay in this browser
-        </p>
+          {!configured ? (
+            <div className="border-warning/30 bg-warning/8 text-warning rounded-lg border px-3.5 py-3 text-[11px] leading-relaxed">
+              <p className="font-medium">Cloud accounts are not configured.</p>
+              <p className="mt-1 opacity-90">
+                Add your Supabase keys to <code className="font-mono">.env.local</code> to
+                enable registration.
+              </p>
+            </div>
+          ) : null}
+
+          <Card className="border-0 shadow-none">
+            <CardHeader className="p-0">
+              <CardTitle>New account</CardTitle>
+              <CardDescription>
+                If email confirmation is enabled in Supabase you will receive a link to click
+                before your first sign in.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-0 pt-5">
+              <AuthForm mode="signup" />
+            </CardContent>
+          </Card>
+
+          <p className="text-muted-foreground border-border-subtle border-t pt-4 text-center text-[11px]">
+            <Link href="/designer" className="hover:text-foreground underline">
+              Continue without an account
+            </Link>{" "}
+            &middot; projects stay in this browser
+          </p>
+        </div>
       </div>
     </main>
   );

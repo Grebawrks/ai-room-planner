@@ -52,7 +52,7 @@ const SEVERITY_ICONS = {
 } as const;
 
 /**
- * Full detail view for one project, styled for the dark studio.
+ * Full detail view for one project, styled as a gallery catalogue entry.
  *
  * When a project has saved renders it leads with the before/after slider and a
  * variation strip; otherwise it falls back to the reference photo and specs.
@@ -241,15 +241,15 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
                 className={cn(
                   "rounded border px-2.5 py-1 font-mono text-[10px] tracking-wide uppercase transition-colors",
                   viewMode === entry
-                    ? "border-primary/50 bg-primary/10 text-primary"
-                    : "border-border-subtle text-muted-foreground hover:text-foreground",
+                    ? "border-primary/40 bg-accent-soft text-primary"
+                    : "border-border-subtle text-muted-foreground hover:border-border-strong hover:text-foreground",
                 )}
               >
                 {entry}
               </button>
             ))}
 
-            <span className="mx-1 h-4 w-px bg-white/10" aria-hidden="true" />
+            <span className="bg-border-subtle mx-1 h-4 w-px" aria-hidden="true" />
 
             <button
               type="button"
@@ -281,7 +281,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
                       "shrink-0 overflow-hidden rounded border transition-all",
                       activeRender.id === render.id
                         ? "border-primary ring-primary/40 ring-1"
-                        : "border-border-subtle hover:border-white/25",
+                        : "border-border-subtle hover:border-border-strong",
                     )}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element -- stored data URL */}

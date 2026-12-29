@@ -19,7 +19,12 @@ interface ModeSelectorProps {
   disabled?: boolean;
 }
 
-/** The four redesign modes, as a compact 2x2 grid of radio cards. */
+/**
+ * The four redesign modes, as a compact 2x2 grid of radio cards.
+ *
+ * The active card gets a bronze left rule and a warm stone fill: on paper, a
+ * tinted fill alone is too quiet to read as "selected" at this size.
+ */
 export function ModeSelector({ value, onChange, disabled }: ModeSelectorProps) {
   return (
     <div role="radiogroup" aria-label="Redesign mode" className="grid grid-cols-2 gap-1.5">
@@ -39,8 +44,8 @@ export function ModeSelector({ value, onChange, disabled }: ModeSelectorProps) {
             className={cn(
               "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors",
               selected
-                ? "border-primary/50 bg-primary/10 text-foreground"
-                : "border-border-subtle bg-surface text-muted-foreground hover:border-white/20 hover:bg-surface-raised",
+                ? "border-primary/40 bg-accent-soft text-foreground"
+                : "border-border-subtle bg-surface text-muted-foreground hover:border-border-strong hover:bg-surface-muted",
               disabled && "cursor-not-allowed opacity-50",
             )}
           >
