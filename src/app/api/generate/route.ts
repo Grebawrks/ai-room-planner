@@ -27,6 +27,18 @@ import type { AiErrorCode, GenerateFailure, GenerateResponse } from "@/types/stu
 import { INTENSITY_IDS, REDESIGN_MODE_IDS } from "@/types/studio";
 
 /**
+ * Vercel Hobby caps a function at 10 s by default, which a queued ZeroGPU render
+ * cannot meet. 60 s is the maximum the Hobby plan allows on this runtime, and it
+ * pairs with the 55 s provider budget in `huggingfaceImageProvider.ts`: the
+ * provider gives up first, so the user receives a typed JSON `TIMEOUT` instead of
+ * Vercel's HTML 504 page.
+ */
+export const maxDuration = 60;
+
+/** Reads `process.env` per request; a cached response would freeze the provider. */
+export const dynamic = "force-dynamic";
+
+/**
  * POST /api/generate
  *
  * Turns a room photo plus the Studio configuration into a redesigned image.

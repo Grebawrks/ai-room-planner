@@ -10,8 +10,8 @@ import {
   DEFAULT_HF_SPACE_PRIMARY,
   FALLBACK_HF_IMAGE_MODEL,
   HF_SPACE_FALLBACK_MIN_REMAINING_MS,
-  HF_SPACE_TIMEOUT_MS,
   getHuggingFaceConfig,
+  resolveHfSpaceTimeoutMs,
   type HuggingFaceConfig,
 } from "./config";
 import type { GenerateRedesignInput, GeneratedImage, ImageEditContext } from "./generatedImage";
@@ -44,8 +44,13 @@ import type { GenerateRedesignInput, GeneratedImage, ImageEditContext } from "./
  *
  * A ZeroGPU Space can be busy, out of GPU quota for the day, or asleep. Only the
  * *primary* Space is retried — once — with the fallback Space, and only while at
- * least 15 s of the 90 s budget remain. Auth and payload errors are never
- * retried: they fail identically on the second Space.
+ * least 15 s of the budget remain. Auth and payload errors are never retried:
+ * they fail identically on the second Space.
+ *
+ * ## Budget
+ *
+ * `resolveHfSpaceTimeoutMs()` returns 90 s on a normal Node host and 55 s when
+ * `VERCEL=1`, because a Vercel Hobby function is cut off at 60 s. See `config.ts`.
  */
 
 /*
@@ -64,16 +69,24 @@ setDefaultResultOrder("ipv4first");
  * changing it is unusual, but Node honours the assignment at runtime and it is
  * the documented way to cap the negotiated version process-wide.
  *
- * The write is guarded for two reasons. Under Vitest the `node:tls` namespace is
- * a frozen ES module namespace, so assigning throws; and in a runtime that
- * already forbids the change we should still start and serve — the cap is a
- * Windows-specific workaround, not a correctness requirement.
+ * The cap is applied **only on Windows**, because that is the only platform the
+ * handshake needs it on: a Linux host such as a Vercel function negotiates
+ * TLS 1.3 with the Space edge correctly, and lowering the default there would
+ * throw away a working configuration for no benefit.
+ *
+ * Two further guards keep the write safe:
+ *  - under Vitest the `node:tls` namespace is a frozen ES module namespace, so
+ *    assigning throws;
+ *  - in a runtime that forbids the change we must still start and serve, because
+ *    this is a workaround, not a correctness requirement.
  */
-try {
-  (tls as unknown as { DEFAULT_MAX_VERSION: string }).DEFAULT_MAX_VERSION = "TLSv1.2";
-} catch {
-  // Frozen namespace (test runner) or a runtime that rejects the cap: the
-  // ipv4first ordering above is the part that matters most, so continue.
+if (process.platform === "win32") {
+  try {
+    (tls as unknown as { DEFAULT_MAX_VERSION: string }).DEFAULT_MAX_VERSION = "TLSv1.2";
+  } catch {
+    // Frozen namespace (test runner) or a runtime that rejects the cap: the
+    // ipv4first ordering above is the part that matters most, so continue.
+  }
 }
 
 /** Minimal `fetch` surface, so tests can inject a fake without a network call. */
@@ -344,7 +357,7 @@ export function mapTransportError(cause: unknown, timedOut: boolean): AiGenerati
     return new AiGenerationError(
       "The Space took too long to render. Try again, or use a smaller photo.",
       "TIMEOUT",
-      `deadline reached after ${HF_SPACE_TIMEOUT_MS}ms`,
+      `deadline reached after ${resolveHfSpaceTimeoutMs()}ms`,
       cause,
     );
   }
@@ -832,7 +845,10 @@ export async function generateRedesignWithHuggingFace(
   const now = deps.now ?? (() => Date.now());
   const fetchImpl: FetchLike = deps.fetchImpl ?? ((url, init) => fetch(url, init));
 
-  const deadline = now() + HF_SPACE_TIMEOUT_MS;
+  // 90 s on a normal Node host, 55 s inside a Vercel function: the platform kills
+  // a Hobby invocation at 60 s and answers with HTML, so the provider must give
+  // up first to return its own typed TIMEOUT JSON.
+  const deadline = now() + resolveHfSpaceTimeoutMs();
   const spaces = resolveSpaces(config);
 
   try {

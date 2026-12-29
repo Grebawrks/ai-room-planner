@@ -66,12 +66,39 @@ export const DEFAULT_HF_SPACE_PRIMARY =
 export const DEFAULT_HF_SPACE_FALLBACK = "https://qwen-qwen-image-edit.hf.space";
 
 /**
- * Budget for one Space render, including a possible fallback Space.
+ * Budget for one Space render, including a possible fallback Space, on a normal
+ * Node host (`next dev`, `next start`, a VM).
  *
  * 90 s rather than the Gemini 60 s: a ZeroGPU Space queues the request until a
  * physical GPU is free, so the first token can legitimately take a minute.
  */
 export const HF_SPACE_TIMEOUT_MS = 90_000;
+
+/**
+ * Budget used inside a Vercel function.
+ *
+ * A Hobby function is capped at 60 s by `maxDuration` in the generate route, and
+ * once that wall is hit Vercel answers with its own HTML 504 page — the client
+ * gets a parse error instead of a readable message. Ending 5 s earlier keeps the
+ * function alive while it returns its typed `TIMEOUT` JSON, so the Studio can
+ * show "the Space took too long" rather than "unexpected token <".
+ */
+export const VERCEL_HF_SPACE_TIMEOUT_MS = 55_000;
+
+/** True when this code is running inside a Vercel build or function. */
+export function isVercelRuntime(): boolean {
+  return process.env.VERCEL === "1";
+}
+
+/**
+ * The render budget for the current host.
+ *
+ * Resolved per call rather than at module load so a test can flip `VERCEL`
+ * without re-importing the module.
+ */
+export function resolveHfSpaceTimeoutMs(): number {
+  return isVercelRuntime() ? VERCEL_HF_SPACE_TIMEOUT_MS : HF_SPACE_TIMEOUT_MS;
+}
 
 /**
  * A fallback Space is only attempted while this much budget remains.

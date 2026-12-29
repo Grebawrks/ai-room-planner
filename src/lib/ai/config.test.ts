@@ -5,11 +5,16 @@ import {
   FALLBACK_IMAGE_MODEL,
   detectVertexMode,
   getGeminiConfig,
+  HF_SPACE_FALLBACK_MIN_REMAINING_MS,
+  HF_SPACE_TIMEOUT_MS,
   isGeminiConfigured,
+  isVercelRuntime,
   LEGACY_MODEL_ALIASES,
   normaliseModelName,
   resolveBackendMode,
+  resolveHfSpaceTimeoutMs,
   resolveModelName,
+  VERCEL_HF_SPACE_TIMEOUT_MS,
   VERTEX_KEY_PREFIX,
 } from "./config";
 
@@ -223,5 +228,50 @@ describe("model constants", () => {
   it("uses the verified Vertex Express models", () => {
     expect(DEFAULT_IMAGE_MODEL).toBe("gemini-3.1-flash-image");
     expect(FALLBACK_IMAGE_MODEL).toBe("gemini-2.5-flash-image");
+  });
+});
+
+describe("resolveHfSpaceTimeoutMs", () => {
+  const ENV_VERCEL = "VERCEL";
+  const originalVercel = process.env[ENV_VERCEL];
+
+  afterEach(() => {
+    if (originalVercel === undefined) delete process.env[ENV_VERCEL];
+    else process.env[ENV_VERCEL] = originalVercel;
+  });
+
+  it("keeps the generous 90 s budget off Vercel", () => {
+    delete process.env[ENV_VERCEL];
+
+    expect(isVercelRuntime()).toBe(false);
+    expect(resolveHfSpaceTimeoutMs()).toBe(HF_SPACE_TIMEOUT_MS);
+  });
+
+  it("shortens to 55 s on Vercel", () => {
+    process.env[ENV_VERCEL] = "1";
+
+    expect(isVercelRuntime()).toBe(true);
+    expect(resolveHfSpaceTimeoutMs()).toBe(VERCEL_HF_SPACE_TIMEOUT_MS);
+  });
+
+  it("stays under the 60 s Hobby function limit with a margin to respond", () => {
+    // The whole point of 55 s: finish the JSON response before the platform
+    // kills the invocation at 60 s and replaces it with an HTML 504 page.
+    expect(VERCEL_HF_SPACE_TIMEOUT_MS).toBeLessThan(60_000);
+    expect(VERCEL_HF_SPACE_TIMEOUT_MS).toBeGreaterThan(0);
+  });
+
+  it("leaves room for the fallback Space to still be attempted", () => {
+    // A budget at or below HF_SPACE_FALLBACK_MIN_REMAINING_MS would make the
+    // fallback unreachable on Vercel, silently dropping a whole retry path.
+    expect(VERCEL_HF_SPACE_TIMEOUT_MS).toBeGreaterThan(HF_SPACE_FALLBACK_MIN_REMAINING_MS);
+  });
+
+  it("only treats the exact value \"1\" as Vercel", () => {
+    process.env[ENV_VERCEL] = "0";
+    expect(isVercelRuntime()).toBe(false);
+
+    process.env[ENV_VERCEL] = "true";
+    expect(isVercelRuntime()).toBe(false);
   });
 });
