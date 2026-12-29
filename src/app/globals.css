@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens.
+ * A single neutral palette drives the whole UI so components never hard-code
+ * colours. Dark mode follows the operating system preference.
+ */
+:root {
+  --background: #f7f7f8;
+  --surface: #ffffff;
+  --surface-muted: #f1f2f4;
+  --border: #e2e4e9;
+  --foreground: #14161a;
+  --muted-foreground: #5c6370;
+  --primary: #2f6bff;
+  --primary-foreground: #ffffff;
+  --success: #157f3c;
+  --warning: #b25e00;
+  --danger: #c02626;
+  --plan-floor: #f3f4f7;
+  --plan-wall: #2b2f36;
+  --plan-item: #2f6bff;
+  --plan-item-soft: #b9cdff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0d0f13;
+    --surface: #15181e;
+    --surface-muted: #1c2027;
+    --border: #2a2f38;
+    --foreground: #eceef2;
+    --muted-foreground: #9aa2b1;
+    --primary: #5b8bff;
+    --primary-foreground: #0d0f13;
+    --success: #4ade80;
+    --warning: #fbbf24;
+    --danger: #f87171;
+    --plan-floor: #191d24;
+    --plan-wall: #c9d1e0;
+    --plan-item: #5b8bff;
+    --plan-item-soft: #2b3f6b;
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border-subtle: var(--border);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+* {
+  border-color: var(--border);
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Visible keyboard focus everywhere, without relying on per-component styles. */
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

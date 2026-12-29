@@ -1,0 +1,16 @@
+# Normalise line endings so the repository behaves the same on Windows,
+# macOS and Linux. Files are stored with LF in the repository and checked
+# out natively on each platform.
+* text=auto eol=lf
+
+# Binary assets must never be converted.
+*.ico binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.woff binary
+*.woff2 binary
+
+# Keep generated lockfiles diff-friendly and untouched.
+package-lock.json text eol=lf
