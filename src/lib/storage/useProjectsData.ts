@@ -41,7 +41,10 @@ export interface ProjectsData {
   error: string | null;
   signedInEmail: string | null;
   refresh: () => Promise<void>;
-  save: (content: RoomProjectContent, options?: { id?: string }) => Promise<RoomProject>;
+  save: (
+    content: RoomProjectContent,
+    options?: { id?: string; generatedRenders?: unknown[] },
+  ) => Promise<RoomProject>;
   remove: (id: string) => Promise<void>;
 }
 
@@ -91,7 +94,7 @@ export function useProjectsData(): ProjectsData {
   const userProjects = isCloud ? cloud.projects : localProjects;
 
   const save = useCallback(
-    async (content: RoomProjectContent, options: { id?: string } = {}) => {
+    async (content: RoomProjectContent, options: { id?: string; generatedRenders?: unknown[] } = {}) => {
       if (isCloud) {
         const project = await saveCloudProject(content, options);
         await refreshCloudProjects();

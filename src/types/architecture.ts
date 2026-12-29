@@ -130,6 +130,14 @@ export interface RoomProject extends RoomProjectContent {
   createdAt: string;
   /** ISO-8601 timestamp. */
   updatedAt: string;
+  /**
+   * AI redesigns saved with this project, newest first.
+   *
+   * Typed loosely here (`unknown[]`) to keep this module free of a dependency on
+   * the AI layer. `src/lib/storage/renderStorage.ts` narrows the entries to
+   * `GeneratedRender` when they are read back.
+   */
+  generatedRenders?: unknown[];
 }
 
 /** Severity used by both field validation and preliminary spatial checks. */

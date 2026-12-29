@@ -65,7 +65,7 @@ export async function listCloudProjects(): Promise<RoomProject[]> {
 /** Create or update a cloud project, uploading the photo when present. */
 export async function saveCloudProject(
   content: RoomProjectContent,
-  options: { id?: string } = {},
+  options: { id?: string; generatedRenders?: unknown[] } = {},
 ): Promise<RoomProject> {
   const supabase = getSupabaseBrowserClient();
 
@@ -82,6 +82,7 @@ export async function saveCloudProject(
   if (!options.id) {
     const insert = mapContentToInsert(content, userId, {
       preparedPrompt: buildPromptPayload(content),
+      generatedRenders: options.generatedRenders ?? [],
     });
 
     const { data, error } = await supabase
@@ -107,6 +108,7 @@ export async function saveCloudProject(
   const update = mapContentToInsert(content, userId, {
     preparedPrompt: buildPromptPayload(content),
     photoPath,
+    generatedRenders: options.generatedRenders ?? [],
   });
 
   const { data, error } = await supabase
@@ -117,6 +119,7 @@ export async function saveCloudProject(
       style: update.style,
       room_parameters: update.room_parameters,
       prepared_prompt: update.prepared_prompt,
+      generated_renders: update.generated_renders,
     })
     .eq("id", options.id)
     .select("*")

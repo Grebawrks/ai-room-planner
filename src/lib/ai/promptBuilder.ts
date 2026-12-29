@@ -5,6 +5,8 @@ import {
   getRoomType,
   getStructuralConstraint,
 } from "@/data/roomCatalog";
+import { getIntensity, getRedesignMode } from "@/data/studioModes";
+import type { RedesignMode, StructureIntensity } from "@/types/studio";
 import {
   calculateFloorArea,
   calculateVolume,
@@ -30,6 +32,28 @@ import type { RoomProjectContent } from "@/types/architecture";
 export interface PromptWeight {
   text: string;
   weight: number;
+}
+
+/** Options that describe *how* to redesign, as opposed to *what* the room is. */
+export interface StudioPromptOptions {
+  mode: RedesignMode;
+  intensity: StructureIntensity;
+  /** Locks walls, windows, doors, ceiling, camera angle and perspective. */
+  structureLock: boolean;
+}
+
+/** What every redesign mode asks the model to do, and to leave alone. */
+export interface StudioPromptSection {
+  mode: RedesignMode;
+  modeLabel: string;
+  modeInstruction: string;
+  preserveInstruction: string;
+  intensity: StructureIntensity;
+  intensityLabel: string;
+  intensityInstruction: string;
+  structureLock: boolean;
+  /** Rendered structure-lock rule, or `null` when the lock is off. */
+  structureLockRule: string | null;
 }
 
 export interface PromptPayload {
@@ -74,6 +98,12 @@ export interface PromptPayload {
   negativePrompt: string[];
   /** True when a reference photo exists and should be used as img2img input. */
   usesReferenceImage: boolean;
+  /**
+   * Redesign instructions. Present only when the caller supplied studio
+   * options; omitted for the plain architectural summary used by the project
+   * record, so stored payloads stay small and backward compatible.
+   */
+  studio?: StudioPromptSection;
   /** The rendered single-string prompt, for providers that take plain text. */
   promptText: string;
   negativePromptText: string;
@@ -112,7 +142,10 @@ function parseList(raw: string): string[] {
  * Deterministic: the same content always produces the same payload, which makes
  * it testable and lets the preview panel be trusted as a real preview.
  */
-export function buildPromptPayload(content: RoomProjectContent): PromptPayload {
+export function buildPromptPayload(
+  content: RoomProjectContent,
+  options?: StudioPromptOptions,
+): PromptPayload {
   const roomType = getRoomType(content.roomType);
   const style = getInteriorStyle(content.style.styleId);
   const budget = getBudgetTier(content.style.budgetTier);
@@ -178,6 +211,7 @@ export function buildPromptPayload(content: RoomProjectContent): PromptPayload {
     },
     negativePrompt: [...negativePrompt],
     usesReferenceImage: content.photo !== null,
+    ...(options ? { studio: buildStudioSection(options) } : {}),
   };
 
   const userNotes: NonNullable<PromptPayload["userNotes"]> = {};
@@ -196,6 +230,37 @@ export function buildPromptPayload(content: RoomProjectContent): PromptPayload {
     ...finalPayload,
     promptText,
     negativePromptText: negativePrompt.join(", "),
+  };
+}
+
+/**
+ * The structure-lock rule.
+ *
+ * This is the single most important sentence in the prompt: without it the
+ * model happily invents new windows, moves walls, or changes the camera angle,
+ * which makes the render useless as a design reference for the real room.
+ */
+export const STRUCTURE_LOCK_RULE =
+  "STRUCTURE LOCK: preserve the exact architecture of the photographed room. " +
+  "Do not move, add, remove or resize walls, windows, doors or the ceiling. " +
+  "Keep the same camera position, focal length, framing, vanishing points and perspective. " +
+  "The result must look like the same photograph with a new interior, not a different room.";
+
+/** Build the mode/intensity/lock section from the studio options. */
+export function buildStudioSection(options: StudioPromptOptions): StudioPromptSection {
+  const mode = getRedesignMode(options.mode);
+  const intensity = getIntensity(options.intensity);
+
+  return {
+    mode: mode.id,
+    modeLabel: mode.label,
+    modeInstruction: mode.promptInstruction,
+    preserveInstruction: mode.preserveInstruction,
+    intensity: intensity.id,
+    intensityLabel: intensity.label,
+    intensityInstruction: intensity.promptInstruction,
+    structureLock: options.structureLock,
+    structureLockRule: options.structureLock ? STRUCTURE_LOCK_RULE : null,
   };
 }
 
@@ -288,11 +353,32 @@ export function renderPromptText(
     parts.push(`Additional requirements: ${payload.userNotes.additional}`);
   }
 
+  // The redesign instructions come last but carry the most weight for image
+  // editing: they say what to change and, critically, what to leave alone.
+  if (payload.studio) {
+    parts.push(renderStudioSection(payload.studio));
+  }
+
   parts.push(
     usesReference(payload)
       ? "Match the geometry and proportions of the reference photo."
       : "Photorealistic interior, eye-level wide shot from the doorway.",
   );
+
+  return parts.join(" ");
+}
+
+/** Render the mode, intensity and structure-lock instructions as sentences. */
+export function renderStudioSection(studio: StudioPromptSection): string {
+  const parts: string[] = [];
+
+  parts.push(`TASK (${studio.modeLabel}): ${studio.modeInstruction}`);
+  parts.push(`INTENSITY (${studio.intensityLabel}): ${studio.intensityInstruction}`);
+  parts.push(studio.preserveInstruction);
+
+  if (studio.structureLockRule) {
+    parts.push(studio.structureLockRule);
+  }
 
   return parts.join(" ");
 }

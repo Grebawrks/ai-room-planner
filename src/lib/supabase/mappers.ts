@@ -17,7 +17,7 @@ import type {
  * only moves data in and out, the mapping decisions live here.
  */
 
-/** Row shape as returned by `select()`. Mirrors `001_initial_schema.sql`. */
+/** Row shape as returned by `select()`. Mirrors the SQL migrations. */
 export interface ProjectRow {
   id: string;
   user_id: string;
@@ -28,6 +28,8 @@ export interface ProjectRow {
   room_parameters: unknown;
   prepared_prompt: unknown;
   original_photo_path: string | null;
+  /** Added by `002_add_generated_renders.sql`; absent on older rows. */
+  generated_renders?: unknown;
   created_at: string;
   updated_at: string;
 }
@@ -42,6 +44,7 @@ export interface ProjectInsert {
   room_parameters: RoomParametersJson;
   prepared_prompt: unknown;
   original_photo_path: string | null;
+  generated_renders: unknown[];
 }
 
 /**
@@ -114,6 +117,8 @@ export function mapRowToProject(row: ProjectRow): RoomProject {
     kind: "draft",
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    // Older rows predate migration 002, so this may be undefined.
+    generatedRenders: Array.isArray(row.generated_renders) ? row.generated_renders : [],
   };
 }
 
@@ -149,7 +154,12 @@ export function extractRoomParameters(
 export function mapContentToInsert(
   content: RoomProjectContent,
   userId: string,
-  options: { preparedPrompt?: unknown; photoPath?: string | null } = {},
+  options: {
+    preparedPrompt?: unknown;
+    photoPath?: string | null;
+    /** Compressed AI renders to store with the project. */
+    generatedRenders?: unknown[];
+  } = {},
 ): ProjectInsert {
   return {
     user_id: userId,
@@ -160,6 +170,7 @@ export function mapContentToInsert(
     room_parameters: extractRoomParameters(content),
     prepared_prompt: options.preparedPrompt ?? null,
     original_photo_path: options.photoPath ?? null,
+    generated_renders: options.generatedRenders ?? [],
   };
 }
 

@@ -64,7 +64,10 @@ export interface ProjectsRepository {
   /** A single project, draft or demo. */
   get(id: string): RoomProject | null;
   /** Create or update a draft. Returns the stored project. */
-  save(content: RoomProjectContent, options?: { id?: string }): RoomProject;
+  save(
+    content: RoomProjectContent,
+    options?: { id?: string; generatedRenders?: unknown[] },
+  ): RoomProject;
   /** Delete a draft. Demo projects are never deletable. */
   remove(id: string): boolean;
   /** Remove every user draft. Demo projects survive. */
@@ -192,6 +195,8 @@ export const localProjectsRepository: ProjectsRepository = {
         kind: "draft",
         createdAt: previous.createdAt,
         updatedAt: now,
+        // Keep previously saved renders unless the caller supplies new ones.
+        generatedRenders: options?.generatedRenders ?? previous.generatedRenders ?? [],
       };
 
       const projects = [...envelope.projects];
@@ -206,6 +211,7 @@ export const localProjectsRepository: ProjectsRepository = {
       kind: "draft" satisfies ProjectKind,
       createdAt: now,
       updatedAt: now,
+      generatedRenders: options?.generatedRenders ?? [],
     };
 
     writeEnvelope({
