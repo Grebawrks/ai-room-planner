@@ -2,8 +2,9 @@ import Link from "next/link";
 
 const NAV_LINKS = [
   { href: "/", label: "Overview" },
+  { href: "/designer", label: "Designer" },
+  { href: "/projects", label: "My Projects" },
   { href: "/rooms", label: "Rooms" },
-  { href: "/rooms/new", label: "Plan a room" },
 ];
 
 export function SiteHeader() {

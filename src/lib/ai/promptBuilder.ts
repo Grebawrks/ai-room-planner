@@ -1,0 +1,315 @@
+import { getInteriorStyle } from "@/data/interiorStyles";
+import {
+  getBudgetTier,
+  getNaturalLight,
+  getRoomType,
+  getStructuralConstraint,
+} from "@/data/roomCatalog";
+import {
+  calculateFloorArea,
+  calculateVolume,
+  countFurnitureItems,
+} from "@/lib/architecture/validation";
+import type { RoomProjectContent } from "@/types/architecture";
+
+/**
+ * Converts a configured room into a structured prompt payload.
+ *
+ * ## Why a structured payload and not a string
+ *
+ * Phase 4 will call an image-generation API. Different providers want different
+ * shapes: one takes `{prompt, negativePrompt}`, another takes a weighted token
+ * array, another wants JSON. Building the *data* now and rendering it to a
+ * string last means the provider choice stays open. `renderPromptText` exists
+ * only for the preview panel in step 5.
+ *
+ * Nothing here calls a network or requires an API key.
+ */
+
+/** A single weighted concept, e.g. `{ text: "warm oak", weight: 1.2 }`. */
+export interface PromptWeight {
+  text: string;
+  weight: number;
+}
+
+export interface PromptPayload {
+  /** Bumped when the shape changes, so stored drafts can be migrated. */
+  schemaVersion: 1;
+  subject: string;
+  room: {
+    type: string;
+    typeLabel: string;
+    widthM: number;
+    lengthM: number;
+    ceilingHeightM: number | null;
+    floorAreaM2: number;
+    volumeM3: number | null;
+    doors: number;
+    windows: number;
+    naturalLight: string;
+    naturalLightLabel: string;
+  };
+  style: {
+    id: string;
+    label: string;
+    summary: string;
+    palette: Array<{ name: string; hex: string }>;
+    materials: string[];
+    lighting: string;
+    keywords: string[];
+  };
+  constraints: Array<{ id: string; label: string; description: string }>;
+  budget: { id: string; label: string; description: string };
+  furniture: {
+    wanted: string[];
+    existing: string[];
+    totalCount: number;
+  };
+  /** Free text from the user, already trimmed. Omitted when empty. */
+  userNotes?: {
+    colors?: string;
+    additional?: string;
+  };
+  /** What the model should avoid. */
+  negativePrompt: string[];
+  /** True when a reference photo exists and should be used as img2img input. */
+  usesReferenceImage: boolean;
+  /** The rendered single-string prompt, for providers that take plain text. */
+  promptText: string;
+  negativePromptText: string;
+}
+
+const BASE_NEGATIVE_PROMPT = [
+  "architectural blueprint",
+  "floor plan diagram",
+  "text",
+  "watermark",
+  "logo",
+  "signature",
+  "distorted perspective",
+  "impossible geometry",
+  "extra furniture floating",
+  "cluttered",
+  "oversaturated colors",
+  "low resolution",
+  "blurry",
+  "cartoon",
+  "3d render artifacts",
+] as const;
+
+/** Split a comma/newline separated furniture list into clean entries. */
+function parseList(raw: string): string[] {
+  return raw
+    .split(/[,\n;]/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+    .slice(0, 20);
+}
+
+/**
+ * Build the payload for one project.
+ *
+ * Deterministic: the same content always produces the same payload, which makes
+ * it testable and lets the preview panel be trusted as a real preview.
+ */
+export function buildPromptPayload(content: RoomProjectContent): PromptPayload {
+  const roomType = getRoomType(content.roomType);
+  const style = getInteriorStyle(content.style.styleId);
+  const budget = getBudgetTier(content.style.budgetTier);
+  const light = getNaturalLight(content.naturalLight);
+
+  const floorAreaM2 = calculateFloorArea(content.dimensions);
+  const volumeM3 = calculateVolume(content.dimensions);
+
+  const constraints = content.constraints
+    .filter((id) => id !== "none")
+    .map((id) => {
+      const definition = getStructuralConstraint(id);
+      return {
+        id: definition.id,
+        label: definition.label,
+        description: definition.description,
+      };
+    });
+
+  const wanted = parseList(content.style.preferredFurniture);
+  const existing = parseList(content.existingFurniture);
+
+  const negativePrompt = [
+    ...BASE_NEGATIVE_PROMPT,
+    ...constraintNegativeKeywords(content.constraints),
+  ];
+
+  const payload: Omit<PromptPayload, "promptText" | "negativePromptText"> = {
+    schemaVersion: 1,
+    subject: `Interior photograph of a ${style.label.toLowerCase()} ${roomType.label.toLowerCase()}`,
+    room: {
+      type: roomType.id,
+      typeLabel: roomType.label,
+      widthM: content.dimensions.widthM,
+      lengthM: content.dimensions.lengthM,
+      ceilingHeightM: content.dimensions.ceilingHeightM,
+      floorAreaM2,
+      volumeM3,
+      doors: content.openings.doors,
+      windows: content.openings.windows,
+      naturalLight: light.id,
+      naturalLightLabel: light.label,
+    },
+    style: {
+      id: style.id,
+      label: style.label,
+      summary: style.summary,
+      palette: style.palette.map((entry) => ({ name: entry.name, hex: entry.hex })),
+      materials: [...style.signatureMaterials],
+      lighting: style.lighting,
+      keywords: [...style.promptKeywords],
+    },
+    constraints,
+    budget: {
+      id: budget.id,
+      label: budget.label,
+      description: budget.description,
+    },
+    furniture: {
+      wanted,
+      existing,
+      totalCount: wanted.length + existing.length,
+    },
+    negativePrompt: [...negativePrompt],
+    usesReferenceImage: content.photo !== null,
+  };
+
+  const userNotes: NonNullable<PromptPayload["userNotes"]> = {};
+  const colors = content.style.colorPreferences.trim();
+  const additional = content.style.additionalInstructions.trim();
+
+  if (colors.length > 0) userNotes.colors = colors;
+  if (additional.length > 0) userNotes.additional = additional;
+
+  const finalPayload =
+    Object.keys(userNotes).length > 0 ? { ...payload, userNotes } : payload;
+
+  const promptText = renderPromptText(finalPayload);
+
+  return {
+    ...finalPayload,
+    promptText,
+    negativePromptText: negativePrompt.join(", "),
+  };
+}
+
+/** Extra negative terms implied by structural constraints. */
+function constraintNegativeKeywords(
+  constraints: RoomContentConstraints,
+): string[] {
+  const keywords: string[] = [];
+
+  if (constraints.includes("sloped-ceiling")) {
+    keywords.push("full-height wardrobe on the sloped wall");
+  }
+  if (constraints.includes("radiator")) {
+    keywords.push("sofa blocking a radiator");
+  }
+  if (constraints.includes("column")) {
+    keywords.push("furniture overlapping a structural column");
+  }
+  if (constraints.includes("low-ceiling")) {
+    keywords.push("oversized pendant light");
+  }
+
+  return keywords;
+}
+
+type RoomContentConstraints = RoomProjectContent["constraints"];
+
+/**
+ * Render the payload as one readable prompt string.
+ *
+ * Sentences are ordered the way image models weight them: subject first, then
+ * space, then style, then detail. Later text has less influence, so the room
+ * description goes near the front.
+ */
+export function renderPromptText(
+  payload: Omit<PromptPayload, "promptText" | "negativePromptText">,
+): string {
+  const parts: string[] = [];
+
+  parts.push(payload.subject + ".");
+
+  const { room } = payload;
+  const spaceBits: string[] = [
+    `Roughly ${room.widthM} m by ${room.lengthM} m`,
+  ];
+
+  if (room.ceilingHeightM !== null) {
+    spaceBits.push(`${room.ceilingHeightM} m ceiling`);
+  }
+
+  spaceBits.push(`about ${room.floorAreaM2} m² of floor`);
+  spaceBits.push(`${room.windows} window${room.windows === 1 ? "" : "s"}`);
+  spaceBits.push(`${room.naturalLightLabel.toLowerCase()} natural light`);
+
+  parts.push(`${spaceBits.join(", ")}.`);
+
+  parts.push(
+    `Palette: ${payload.style.palette
+      .map((entry) => `${entry.name.toLowerCase()} ${entry.hex}`)
+      .join(", ")}.`,
+  );
+
+  parts.push(`Materials: ${payload.style.materials.join(", ")}.`);
+  parts.push(`Lighting: ${payload.style.lighting}`);
+  parts.push(`Mood: ${payload.style.keywords.join(", ")}.`);
+
+  if (payload.furniture.wanted.length > 0) {
+    parts.push(`Furniture: ${payload.furniture.wanted.join(", ")}.`);
+  }
+
+  if (payload.furniture.existing.length > 0) {
+    parts.push(`Keep the existing ${payload.furniture.existing.join(", ")}.`);
+  }
+
+  if (payload.constraints.length > 0) {
+    parts.push(
+      `Respect these fixed conditions: ${payload.constraints
+        .map((constraint) => constraint.label.toLowerCase())
+        .join(", ")}.`,
+    );
+  }
+
+  parts.push(`Budget level: ${payload.budget.label.toLowerCase()}.`);
+
+  if (payload.userNotes?.colors) {
+    parts.push(`Colour notes: ${payload.userNotes.colors}.`);
+  }
+
+  if (payload.userNotes?.additional) {
+    parts.push(`Additional requirements: ${payload.userNotes.additional}`);
+  }
+
+  parts.push(
+    usesReference(payload)
+      ? "Match the geometry and proportions of the reference photo."
+      : "Photorealistic interior, eye-level wide shot from the doorway.",
+  );
+
+  return parts.join(" ");
+}
+
+function usesReference(payload: { usesReferenceImage: boolean }): boolean {
+  return payload.usesReferenceImage;
+}
+
+/** Convenience helper for tests and callers that only need the text. */
+export function buildPromptText(content: RoomProjectContent): string {
+  return buildPromptPayload(content).promptText;
+}
+
+/** Number of furniture pieces the payload will mention. */
+export function promptFurnitureCount(content: RoomProjectContent): number {
+  return (
+    countFurnitureItems(content.style.preferredFurniture) +
+    countFurnitureItems(content.existingFurniture)
+  );
+}

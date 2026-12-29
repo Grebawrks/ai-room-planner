@@ -15,6 +15,15 @@ export function Select({ className, ...props }: ComponentProps<"select">) {
   );
 }
 
+export function Textarea({ className, ...props }: ComponentProps<"textarea">) {
+  return (
+    <textarea
+      className={cn(FIELD_BASE, "min-h-24 resize-y py-2.5 leading-relaxed", className)}
+      {...props}
+    />
+  );
+}
+
 interface FieldProps {
   label: string;
   htmlFor: string;
