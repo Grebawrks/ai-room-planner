@@ -1,16 +1,23 @@
 "use client";
 
-import { CircleCheck, CircleAlert, Loader2 } from "lucide-react";
+import { CircleAlert, CircleCheck, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
 import type { AiStatus } from "@/types/studio";
 
+/** Human label for the backend mode reported by the API. */
+function modeLabel(mode: AiStatus["mode"]): string {
+  return mode === "vertex-express" ? "Vertex Express" : "AI Studio";
+}
+
 /**
  * AI availability pill.
  *
  * Reads `GET /api/ai/status` once on mount. A missing key is a normal state, so
- * it renders as a calm amber hint rather than an error.
+ * it renders as a calm amber hint rather than an error. The backend mode tells
+ * the user which Google endpoint their key targets, which is the single most
+ * useful hint when authentication fails.
  */
 export function StatusPill({ className }: { className?: string }) {
   const [status, setStatus] = useState<AiStatus | null>(null);
@@ -71,10 +78,10 @@ export function StatusPill({ className }: { className?: string }) {
           "border-success/40 bg-success/10 text-success inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] tracking-wide uppercase",
           className,
         )}
-        title={`Model: ${status.model}`}
+        title={`Model: ${status.model} · Backend: ${modeLabel(status.mode)}`}
       >
         <CircleCheck aria-hidden="true" className="size-3" />
-        AI ready
+        AI ready &middot; {modeLabel(status.mode)}
         <span className="text-success/70 normal-case">{status.model}</span>
       </span>
     );
@@ -90,6 +97,7 @@ export function StatusPill({ className }: { className?: string }) {
     >
       <CircleAlert aria-hidden="true" className="size-3" />
       Add GEMINI_API_KEY
+      <span className="text-warning/70 normal-case">{modeLabel(status?.mode ?? "ai-studio")}</span>
     </span>
   );
 }

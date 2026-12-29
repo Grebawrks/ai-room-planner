@@ -1,7 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
-import { isGeminiConfigured, resolveModelName } from "@/lib/ai/config";
+import {
+  GENERATION_TIMEOUT_MS,
+  isGeminiConfigured,
+  resolveBackendMode,
+  resolveModelName,
+} from "@/lib/ai/config";
 import { generateRedesign, GeminiGenerationError } from "@/lib/ai/geminiImageProvider";
 import { buildPromptPayload } from "@/lib/ai/promptBuilder";
 import {
@@ -13,7 +18,7 @@ import {
 import { validateProjectContent } from "@/lib/architecture/validation";
 import { createEmptyProjectContent, STYLE_IDS } from "@/types/architecture";
 import type { RoomProjectContent } from "@/types/architecture";
-import type { AiErrorCode, AiStatus, GenerateFailure, GenerateResponse } from "@/types/studio";
+import type { AiErrorCode, GenerateFailure, GenerateResponse } from "@/types/studio";
 import { INTENSITY_IDS, REDESIGN_MODE_IDS } from "@/types/studio";
 
 /**
@@ -21,9 +26,12 @@ import { INTENSITY_IDS, REDESIGN_MODE_IDS } from "@/types/studio";
  *
  * Turns a room photo plus the Studio configuration into a redesigned image.
  *
- * Every failure returns a typed JSON body with a stable `code` so the UI can
- * show a specific message. A missing API key is a normal state, not a crash:
- * it returns 503 AI_NOT_CONFIGURED and the Studio explains how to enable it.
+ * Every failure returns a typed JSON body with a stable `code`, and in
+ * development also a `detail` field carrying the raw provider message, so a
+ * billing, quota or model error is diagnosable instead of guessed at.
+ *
+ * A missing API key is a normal state, not a crash: it returns 503
+ * AI_NOT_CONFIGURED and the Studio explains how to enable it.
  */
 
 /** 10 MB decoded ceiling, matching the client-side upload limit. */
@@ -44,17 +52,26 @@ const generateRequestSchema = z.object({
 
 type GenerateRequestData = z.infer<typeof generateRequestSchema>;
 
+/** Include `detail` only outside production. */
+function includeDetail(): boolean {
+  return process.env.NODE_ENV !== "production";
+}
+
 /** Build a typed failure response. */
 function fail(
   code: AiErrorCode,
   error: string,
   status: number,
-  retryAfterSeconds?: number,
+  options: { retryAfterSeconds?: number; detail?: string } = {},
 ): NextResponse<GenerateFailure> {
   const body: GenerateFailure = { ok: false, code, error };
 
-  if (retryAfterSeconds !== undefined) {
-    body.retryAfterSeconds = retryAfterSeconds;
+  if (options.retryAfterSeconds !== undefined) {
+    body.retryAfterSeconds = options.retryAfterSeconds;
+  }
+
+  if (options.detail && includeDetail()) {
+    body.detail = options.detail;
   }
 
   return NextResponse.json(body, { status });
@@ -70,6 +87,8 @@ const STATUS_BY_CODE: Record<AiErrorCode, number> = {
   QUOTA_EXCEEDED: 429,
   UPSTREAM_ERROR: 502,
   NO_IMAGE_RETURNED: 502,
+  // Never returned to a client; mapped to a fallback attempt instead.
+  MODEL_NOT_FOUND: 502,
 };
 
 /**
@@ -86,15 +105,14 @@ function mergeProjectContent(data: GenerateRequestData): RoomProjectContent {
       : {};
 
   const incomingStyle =
-    typeof incoming.style === "object" && incoming.style !== null
-      ? incoming.style
-      : {};
+    typeof incoming.style === "object" && incoming.style !== null ? incoming.style : {};
 
   return {
     ...fallback,
-    name: typeof incoming.name === "string" && incoming.name.length > 0
-      ? incoming.name
-      : fallback.name,
+    name:
+      typeof incoming.name === "string" && incoming.name.length > 0
+        ? incoming.name
+        : fallback.name,
     roomType: incoming.roomType ?? fallback.roomType,
     dimensions: {
       widthM: incoming.dimensions?.widthM ?? fallback.dimensions.widthM,
@@ -124,7 +142,9 @@ function mergeProjectContent(data: GenerateRequestData): RoomProjectContent {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse<GenerateResponse>> {
-  // 1. Rate limit first: cheapest check, and it protects everything after.
+  // 1. Rate limit first: it is the cheapest check and protects everything after.
+  //    One user request counts once, even when the provider falls back to a
+  //    second model.
   const limit = checkRateLimit(
     clientIdentifier(request.headers),
     GENERATE_LIMIT,
@@ -138,7 +158,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
       "RATE_LIMITED",
       `Too many generations. Try again in ${Math.ceil(retryAfterSeconds / 60)} minute(s).`,
       429,
-      retryAfterSeconds,
+      { retryAfterSeconds },
     );
   }
 
@@ -148,6 +168,9 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
       "AI_NOT_CONFIGURED",
       "AI generation is not configured. Add GEMINI_API_KEY to .env.local and restart the server.",
       503,
+      {
+        detail: `mode=${resolveBackendMode()} model=${resolveModelName()}`,
+      },
     );
   }
 
@@ -174,7 +197,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
 
   const data = parsed.data;
 
-  // 4. Image size, measured on the decoded bytes rather than the base64 string.
+  // 4. Image size, measured on decoded bytes rather than the base64 string.
   const base64 = data.imageBase64.includes(",")
     ? data.imageBase64.slice(data.imageBase64.indexOf(",") + 1)
     : data.imageBase64;
@@ -182,11 +205,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
   const approximateBytes = Math.floor((base64.length * 3) / 4);
 
   if (approximateBytes > MAX_IMAGE_BYTES) {
-    return fail(
-      "INVALID_PAYLOAD",
-      "That photo is larger than 10 MB. Use a smaller image.",
-      413,
-    );
+    return fail("INVALID_PAYLOAD", "That photo is larger than 10 MB. Use a smaller image.", 413);
   }
 
   if (base64.length < 100) {
@@ -195,10 +214,9 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
 
   // 5. Room parameters, so the prompt is built from validated input.
   const projectContent = mergeProjectContent(data);
-
   const issues = validateProjectContent(projectContent);
 
-  // Warnings about the room must not block a render; only unusable numbers do.
+  // Room warnings must not block a render; only unusable numbers do.
   const blocking = issues.filter(
     (issue) => issue.path.startsWith("dimensions.") || issue.path === "roomType",
   );
@@ -211,19 +229,29 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
     );
   }
 
-  // 6. Build the prompt and generate.
+  // 6. Build the prompt and generate. One deadline covers the whole request,
+  //    so a model fallback receives whatever time the first attempt left.
   const payload = buildPromptPayload(projectContent, {
     mode: data.mode,
     intensity: data.intensity,
     structureLock: data.structureLock,
   });
 
+  const deadline = Date.now() + GENERATION_TIMEOUT_MS;
+
   try {
-    const image = await generateRedesign({
-      imageBase64: base64,
-      mimeType: data.mimeType,
-      prompt: payload.promptText,
-    });
+    const image = await generateRedesign(
+      {
+        imageBase64: base64,
+        mimeType: data.mimeType,
+        prompt: payload.promptText,
+      },
+      deadline,
+    );
+
+    if (image.usedFallback) {
+      console.info(`[ai] served with fallback model "${image.model}"`);
+    }
 
     return NextResponse.json(
       {
@@ -237,6 +265,7 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
           structureLock: data.structureLock,
           styleId: data.styleId,
           notes: image.notes,
+          // The model that actually produced the image, even after a fallback.
           model: image.model,
           createdAt: new Date().toISOString(),
         },
@@ -245,21 +274,32 @@ export async function POST(request: NextRequest): Promise<NextResponse<GenerateR
     );
   } catch (cause) {
     if (cause instanceof GeminiGenerationError) {
-      return fail(cause.code, cause.message, STATUS_BY_CODE[cause.code]);
+      // The exact provider message goes to the server log, always.
+      console.error(
+        `[ai] generation failed code=${cause.code} detail=${cause.detail ?? "none"}`,
+      );
+
+      if (cause.code === "MODEL_NOT_FOUND") {
+        return fail(
+          "UPSTREAM_ERROR",
+          "The configured image model is not available on this key's backend. Check GEMINI_IMAGE_MODEL.",
+          502,
+          { detail: cause.detail },
+        );
+      }
+
+      return fail(cause.code, cause.message, STATUS_BY_CODE[cause.code], {
+        detail: cause.detail,
+      });
     }
+
+    console.error("[ai] unexpected generation failure", cause);
 
     return fail(
       "UPSTREAM_ERROR",
       "The AI model request failed unexpectedly. Try again.",
       502,
+      { detail: cause instanceof Error ? cause.message : String(cause) },
     );
   }
-}
-
-/** Status endpoint for the Studio status pill. */
-export function GET(): NextResponse<AiStatus> {
-  return NextResponse.json({
-    configured: isGeminiConfigured(),
-    model: resolveModelName(),
-  });
 }

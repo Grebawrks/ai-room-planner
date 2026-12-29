@@ -1,18 +1,20 @@
 import { NextResponse } from "next/server";
 
-import { isGeminiConfigured, resolveModelName } from "@/lib/ai/config";
+import { isGeminiConfigured, resolveBackendMode, resolveModelName } from "@/lib/ai/config";
 import type { AiStatus } from "@/types/studio";
 
 /**
  * GET /api/ai/status
  *
- * Reports whether AI generation is available and which model would be used.
- * The model name is not a secret, so the Studio can show it in the status pill.
- * The API key is never exposed.
+ * Reports whether AI generation is available, which model would be used, and
+ * which Google backend the configured key belongs to (`AQ.` keys are Vertex AI
+ * Express Mode). The model name and mode are not secrets; the API key never
+ * leaves the server.
  */
 export function GET(): NextResponse<AiStatus> {
   return NextResponse.json({
     configured: isGeminiConfigured(),
     model: resolveModelName(),
+    mode: resolveBackendMode(),
   });
 }

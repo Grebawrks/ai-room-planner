@@ -60,6 +60,8 @@ export const AI_ERROR_CODES = [
   "QUOTA_EXCEEDED",
   "UPSTREAM_ERROR",
   "NO_IMAGE_RETURNED",
+  /** Internal only: triggers the model fallback, never returned to the client. */
+  "MODEL_NOT_FOUND",
 ] as const;
 
 export type AiErrorCode = (typeof AI_ERROR_CODES)[number];
@@ -77,12 +79,21 @@ export interface GenerateFailure {
   error: string;
   /** Optional retry hint in seconds, for rate limits. */
   retryAfterSeconds?: number;
+  /**
+   * Raw provider message, included only in development so a billing, quota or
+   * model error can be diagnosed instead of guessed at.
+   */
+  detail?: string;
 }
 
 export type GenerateResponse = GenerateSuccess | GenerateFailure;
+
+/** Which Google backend the configured key belongs to. */
+export type AiBackendMode = "vertex-express" | "ai-studio";
 
 /** Response of `GET /api/ai/status`. */
 export interface AiStatus {
   configured: boolean;
   model: string;
+  mode: AiBackendMode;
 }
